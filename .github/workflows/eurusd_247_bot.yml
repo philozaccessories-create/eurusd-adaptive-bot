@@ -1,0 +1,38 @@
+name: EURUSD 24/7 Cloud Signal Watcher
+
+on:
+  schedule:
+    - cron: '*/5 * * * 1-5'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  run-bot:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install pandas numpy
+
+      - name: Run Cloud Signal & Liquidity Cycle
+        env:
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+        run: python cloud_watcher.py
+
+      - name: Persist Watermarks & Trade Logs
+        run: |
+          git config user.name "eurusd-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add cloud_state/
+          git diff --staged --quiet || git commit -m "Update cloud state & trade ledger"
+          git push
