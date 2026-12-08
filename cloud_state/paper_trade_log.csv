@@ -1,3 +1,4 @@
 signal_id,grade,trade_type,cascade,cycle_leg,entry_model,session_window,direction,entry_time_est,entry_price,stop_loss,take_profit_1r,take_profit_runner,rr_planned,status,exit_time_est,exit_price,pips_result,paper_pnl_usd
-1,B,SCALP,H4-15m-1m,ERL_TO_IRL,Model_A_Sweep_MSS,Asian,SELL,2026-12-07 20:30:00-04:00,1.08767,1.08805,1.08729,1.08589,4.58,OPEN,,,,
+1,B,SCALP,H4-15m-1m,ERL_TO_IRL,Model_A_Sweep_MSS,Asian,SELL,2026-12-07 20:30:00-04:00,1.08767,1.08805,1.08729,1.08589,4.58,TP_HIT,2026-12-08 04:49:00-04:00,1.08589,17.8,468.42
 2,B,INTRADAY,D-H1-5m,IRL_TO_ERL,Model_B_BOS_Retest,Asian,SELL,2026-12-07 20:40:00-04:00,1.08743,1.08805,1.08681,1.07956,12.62,OPEN,,,,
+3,B,SCALP,H4-15m-1m,ERL_TO_IRL,Model_A_Sweep_MSS,NY_PM_OffHours,SELL,2026-12-08 12:07:00-04:00,1.08696,1.08793,1.08599,1.08589,1.09,OPEN,,,,
