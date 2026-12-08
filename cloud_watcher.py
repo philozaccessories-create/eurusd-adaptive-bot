@@ -30,6 +30,11 @@ DAILY_REV_WM = STATE_DIR / "last_daily_review.txt"
 WEEKLY_REV_WM = STATE_DIR / "last_weekly_review.txt"
 PAPER_LOG_CSV = STATE_DIR / "paper_trade_log.csv"
 
+STRING_COLS = [
+    "grade", "trade_type", "cascade", "cycle_leg", "entry_model",
+    "session_window", "direction", "entry_time_est", "status", "exit_time_est"
+]
+
 
 def get_tg_creds():
     token = os.environ.get("TG_BOT_TOKEN", "").strip()
@@ -107,7 +112,7 @@ def grade_liquidity_map(lmap: dict) -> tuple[str, str]:
         side = "Bullish" if bull_stack >= 2 else "Bearish"
         return (
             f"GRADE A (Aligned {side} Trend Flow)",
-            f"Wait for pullback into H1 FVG ({lmap['h1_bull_fvg'] if side=='Bullish' else lmap['h1_bear_fvg']}) before entering LTF continuation.",
+            f"Wait for pullback into H1 FVG ({lmap['h1_bull_fvg'] if side == 'Bullish' else lmap['h1_bear_fvg']}) before entering LTF continuation.",
         )
     return (
         "GRADE B/C (Mixed / Range Liquidity)",
@@ -193,13 +198,30 @@ def send_periodic_reviews(paper_df: pd.DataFrame, latest_ts: pd.Timestamp):
         msg_w = (
             f"<b>🏆 WEEKLY PERFORMANCE LEDGER ({wk_key})</b>\n"
             f"• Total Trades: <b>{len(wk_trades)}</b> (✅ {wins}W / ❌ {losses}L | {wr}% WR)\n"
-            f"• Breakdown: Scalp={int((wk_trades['trade_type']=='SCALP').sum())}, "
-            f"Intraday={int((wk_trades['trade_type']=='INTRADAY').sum())}, "
-            f"Swing={int((wk_trades['trade_type']=='SWING').sum())}\n"
+            f"• Breakdown: Scalp={int((wk_trades['trade_type'] == 'SCALP').sum())}, "
+            f"Intraday={int((wk_trades['trade_type'] == 'INTRADAY').sum())}, "
+            f"Swing={int((wk_trades['trade_type'] == 'SWING').sum())}\n"
             f"• Net Pips: <b>{net_pips:+} pips</b> | Weekly Paper PnL: <b>${net_usd:+}</b>"
         )
         if send_telegram(msg_w):
             WEEKLY_REV_WM.write_text(wk_key)
+
+
+def load_paper_ledger() -> pd.DataFrame:
+    cols = [
+        "signal_id", "grade", "trade_type", "cascade", "cycle_leg", "entry_model",
+        "session_window", "direction", "entry_time_est", "entry_price", "stop_loss",
+        "take_profit_1r", "take_profit_runner", "rr_planned", "status",
+        "exit_time_est", "exit_price", "pips_result", "paper_pnl_usd"
+    ]
+    if PAPER_LOG_CSV.exists():
+        df = pd.read_csv(PAPER_LOG_CSV, dtype={c: "object" for c in STRING_COLS})
+    else:
+        df = pd.DataFrame(columns=cols)
+    for col in STRING_COLS:
+        if col in df.columns:
+            df[col] = df[col].astype("object")
+    return df
 
 
 def run_cycle():
@@ -209,16 +231,7 @@ def run_cycle():
     aligned = model.prepare(df_m1)
 
     dispatch_liquidity_maps(model, aligned)
-
-    if PAPER_LOG_CSV.exists():
-        paper_df = pd.read_csv(PAPER_LOG_CSV)
-    else:
-        paper_df = pd.DataFrame(columns=[
-            "signal_id", "grade", "trade_type", "cascade", "cycle_leg", "entry_model",
-            "session_window", "direction", "entry_time_est", "entry_price", "stop_loss",
-            "take_profit_1r", "take_profit_runner", "rr_planned", "status",
-            "exit_time_est", "exit_price", "pips_result", "paper_pnl_usd"
-        ])
+    paper_df = load_paper_ledger()
 
     if WATERMARK_FILE.exists() and WATERMARK_FILE.read_text().strip():
         last_ts = pd.Timestamp(WATERMARK_FILE.read_text().strip())
@@ -254,11 +267,8 @@ def run_cycle():
                 pips = (exit_px - entry_px) * 10000 if direction == "BUY" else (entry_px - exit_px) * 10000
                 sl_pips = abs(entry_px - sl) * 10000
                 pnl = round(risk_usd * (pips / sl_pips), 2) if sl_pips > 0 else 0.0
-                for col in ["status", "exit_time_est"]:
-                    if col in paper_df.columns:
-                        paper_df[col] = paper_df[col].astype("object")
 
-               paper_df.loc[idx, ["status", "exit_time_est", "exit_price", "pips_result", "paper_pnl_usd"]] = [
+                paper_df.loc[idx, ["status", "exit_time_est", "exit_price", "pips_result", "paper_pnl_usd"]] = [
                     status, str(ts), round(exit_px, 5), round(pips, 1), pnl
                 ]
                 icon = "✅" if status == "TP_HIT" else "❌"
@@ -305,9 +315,9 @@ def run_cycle():
             sl_pips = round(risk_dist * 10000, 1)
             tp_pips = round(abs(sig.take_profit - fill_px) * 10000, 1)
             val_checklist = (
-                f"1) Confirm candle body closes {'above' if sig.direction=='BUY' else 'below'} {sig.cascade.split('-')[2]} structure without deep wick rejection; "
+                f"1) Confirm candle body closes {'above' if sig.direction == 'BUY' else 'below'} {sig.cascade.split('-')[2]} structure without deep wick rejection; "
                 f"2) Verify spread &lt; 1.2 pips before order fill; "
-                f"3) Setup invalidates immediately if price closes {'below' if sig.direction=='BUY' else 'above'} <code>{sig.stop_loss}</code>."
+                f"3) Setup invalidates immediately if price closes {'below' if sig.direction == 'BUY' else 'above'} <code>{sig.stop_loss}</code>."
             )
             send_telegram(
                 f"🚨 <b>CONFIRMED SIGNAL #{sig_id} — [FINAL GRADE {html.escape(sig.grade)}]</b>\n"
