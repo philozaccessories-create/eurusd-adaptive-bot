@@ -258,7 +258,7 @@ def run_cycle():
                     if col in paper_df.columns:
                         paper_df[col] = paper_df[col].astype("object")
 
-              paper_df.loc[idx, ["status", "exit_time_est", "exit_price", "pips_result", "paper_pnl_usd"]] = [
+               paper_df.loc[idx, ["status", "exit_time_est", "exit_price", "pips_result", "paper_pnl_usd"]] = [
                     status, str(ts), round(exit_px, 5), round(pips, 1), pnl
                 ]
                 icon = "✅" if status == "TP_HIT" else "❌"
