@@ -255,8 +255,8 @@ def run_cycle():
                 sl_pips = abs(entry_px - sl) * 10000
                 pnl = round(risk_usd * (pips / sl_pips), 2) if sl_pips > 0 else 0.0
                      for col in ["status", "exit_time_est"]:
-         if col in paper_df.columns:
-             paper_df[col] = paper_df[col].astype("object")
+                         if col in paper_df.columns:
+                             paper_df[col] = paper_df[col].astype("object")
 
               paper_df.loc[idx, ["status", "exit_time_est", "exit_price", "pips_result", "paper_pnl_usd"]] = [
                     status, str(ts), round(exit_px, 5), round(pips, 1), pnl
