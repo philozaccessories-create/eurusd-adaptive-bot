@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import sys
+from typing import Tuple
 import urllib.request
 import numpy as np
 import pandas as pd
