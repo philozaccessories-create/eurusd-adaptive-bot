@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-backtest_adaptive.py (v2.1 — Cloud & Local 5-Gate Stress-Test Harness)
+backtest_adaptive.py (v2.2 — Cloud & Local 5-Gate Stress-Test Harness with Live Guardrail Parity)
 1. Loads MT5 local Parquet/CSV if available, or pulls 5,000 M1 bars via Twelve Data API
 2. Runs 70/30 In-Sample vs. Untouched Out-of-Sample (OOS) Walk-Forward Validation
-3. Applies realistic spread + worst-case intra-bar SL-before-TP friction & 3-tier partials
-4. Runs 10,000-iteration Monte Carlo drawdown & prop-firm breach simulation
-5. Prints Loss-Attribution breakdown by Session, Cascade, and Confidence Bucket
+3. Enforces live 45-min post-SL cooldown, 2-session loss cap, and 3-daily loss cap
+4. Applies realistic spread + worst-case intra-bar SL-before-TP friction & 3-tier partials
+5. Runs 10,000-iteration Monte Carlo drawdown & prop-firm breach simulation
 """
 
 import json
@@ -22,7 +22,6 @@ from adaptive_cascade_model import AdaptiveCascadeModel, PAIR_SPECS
 
 
 def load_m1_dataset(symbol: str = "EURUSD") -> tuple[pd.DataFrame, str]:
-    # 1. Check local MT5 Parquet/CSV files first (MacBook / Windows)
     for pattern in ["*EURUSD*M1*.parquet", "*m1*.parquet", "*m1_bars*.csv", "*.parquet"]:
         matches = list(BOT_DIR.glob(pattern)) + list(BOT_DIR.parent.glob(pattern))
         if matches:
@@ -35,7 +34,6 @@ def load_m1_dataset(symbol: str = "EURUSD") -> tuple[pd.DataFrame, str]:
             df.columns = [c.lower() for c in df.columns]
             return df[["open", "high", "low", "close"]].astype(float).sort_index(), f"Local MT5 ({f.name})"
 
-    # 2. Cloud Twelve Data API (max 5,000 M1 bars per request on free tier)
     td_key = os.environ.get("TWELVEDATA_API_KEY", "").strip()
     if td_key:
         td_sym = f"{symbol[:3]}/{symbol[3:]}"
@@ -53,7 +51,6 @@ def load_m1_dataset(symbol: str = "EURUSD") -> tuple[pd.DataFrame, str]:
             df = df.set_index("timestamp")[["open", "high", "low", "close"]].astype(float)
             return df[~df.index.duplicated(keep="last")].sort_index(), "Twelve Data Cloud (5,000 M1 bars)"
 
-    # 3. Yahoo Finance fallback (7d M1)
     url_y = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}=X?interval=1m&range=7d"
     req = urllib.request.Request(url_y, headers={"User-Agent": "Mozilla/5.0"})
     with urllib.request.urlopen(req, timeout=20) as resp:
@@ -63,6 +60,32 @@ def load_m1_dataset(symbol: str = "EURUSD") -> tuple[pd.DataFrame, str]:
     q = res["indicators"]["quote"][0]
     df = pd.DataFrame({"open": q["open"], "high": q["high"], "low": q["low"], "close": q["close"]}, index=ts).dropna()
     return df[~df.index.duplicated(keep="last")].sort_index(), "Yahoo Finance Fallback (7d M1)"
+
+
+def is_guardrail_blocked(closed_trades: list, ts: pd.Timestamp, direction: str, session_win: str) -> bool:
+    """Mirror cloud_watcher.py circuit breakers: 45m same-direction SL cooldown, 2-session & 3-daily loss caps."""
+    if not closed_trades:
+        return False
+    losses = [t for t in closed_trades if t["outcome"] == "LOSS"]
+    if not losses:
+        return False
+
+    day_str = ts.strftime("%Y-%m-%d")
+    today_losses = [t for t in losses if t["exit_time"].strftime("%Y-%m-%d") == day_str]
+    if len(today_losses) >= 3:
+        return True
+
+    sess_losses = [t for t in today_losses if t["session"] == session_win]
+    if len(sess_losses) >= 2:
+        return True
+
+    same_dir_losses = [t for t in losses if t["direction"] == direction]
+    if same_dir_losses:
+        last_sl = max(t["exit_time"] for t in same_dir_losses)
+        if 0 <= (ts - last_sl).total_seconds() / 60.0 < 45.0:
+            return True
+
+    return False
 
 
 def simulate_trades(aligned: pd.DataFrame, model: AdaptiveCascadeModel, symbol: str) -> pd.DataFrame:
@@ -76,7 +99,6 @@ def simulate_trades(aligned: pd.DataFrame, model: AdaptiveCascadeModel, symbol: 
     for ts, row in aligned.iterrows():
         hi, lo = float(row["high"]), float(row["low"])
 
-        # Manage open trades (worst-case SL before TP check)
         still_open = []
         for tr in open_trades:
             d = tr["direction"]
@@ -113,15 +135,18 @@ def simulate_trades(aligned: pd.DataFrame, model: AdaptiveCascadeModel, symbol: 
             still_open.append(tr)
         open_trades = still_open
 
-        # Evaluate new entries
         for sig in model.evaluate_bar_all(ts, row):
             if any(t["trade_type"] == sig.trade_type and t["direction"] == sig.direction for t in open_trades):
                 continue
+            if is_guardrail_blocked(closed_trades, ts, sig.direction, sig.session_window):
+                continue
+
             fill = sig.entry_price + spread if sig.direction == "BUY" else sig.entry_price
             open_trades.append({
                 "symbol": symbol,
                 "trade_type": sig.trade_type,
                 "cascade": sig.cascade,
+                "entry_model": sig.entry_model,
                 "session": sig.session_window,
                 "direction": sig.direction,
                 "p_cal": sig.confidence_prob,
@@ -176,7 +201,7 @@ def run_stress_test():
         trades_oos = simulate_trades(oos_df, model, sym)
 
         print("=" * 68)
-        print(f"STRESS-TEST AUDIT: {sym} | Source: {source_label}")
+        print(f"STRESS-TEST AUDIT (v2.2): {sym} | Source: {source_label}")
         print(f"Bars: {len(aligned):,} ({aligned.index[0]} -> {aligned.index[-1]})")
         print("=" * 68)
 
