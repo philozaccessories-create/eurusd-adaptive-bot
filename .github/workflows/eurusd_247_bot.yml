@@ -2,8 +2,6 @@ name: EURUSD 24/7 Cloud Signal Watcher
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: '*/5 * * * 1-5'
 
 permissions:
   contents: write
