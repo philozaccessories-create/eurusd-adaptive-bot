@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-adaptive_cascade_model.py (v2.2 — IRL/POI Retracement & Cold-Start HTF Recovery)
+adaptive_cascade_model.py (v2.4 — True Price-Action FVG Retirement & 5m Scalp Filter)
 Institutional Fractal ICT/SMC Cascade Model:
 1. Principle #0: Self-similar ERL -> Displacement/MSS -> Retracement to IRL -> Expansion across 1W..1m
-2. Mandatory POI/FVG Retracement or Liquidity Sweep check (stops chasing tops/bottoms)
-3. Strict SL floors & ceilings by cascade (SCALP: 5-10p on 5m, INTRADAY: 8-22p on 15m, SWING: 15-45p on 1h)
-4. Cold-start HTF directional seeding so 1D/1W never stall on short cloud data windows
+2. Price-Action FVG Retirement: FVGs remain active until 100% mitigated by price or inverted (IFVG)
+3. 5-Minute Intermediate Gatekeeper on SCALP (4H -> 15m -> 5m -> 1m) to block 1m wick fakeouts
+4. Strict SL floors & ceilings by cascade (SCALP: 5-10p on 5m, INTRADAY: 8-22p on 15m, SWING: 15-45p on 1h)
 5. Zero look-ahead completed-bar (.shift(1)) HTF resampling & distinct TP1/TP2/TP3
 """
 
@@ -97,7 +97,7 @@ class AdaptiveCascadeModel:
         self.min_confidence = min_confidence
 
     def _compute_tf_features(self, df_tf: pd.DataFrame, prefix: str, swing_lb: int = 4) -> pd.DataFrame:
-        """Compute ICT program state, protected swings, FVGs, IFVG flips, and cold-start seed."""
+        """Compute ICT program state, protected swings, price-action retired FVGs, and IFVG flips."""
         out = pd.DataFrame(index=df_tf.index)
         hi = df_tf["high"]
         lo = df_tf["low"]
@@ -112,21 +112,68 @@ class AdaptiveCascadeModel:
         erl_high = hi.rolling(swing_lb * 4, min_periods=1).max()
         erl_low = lo.rolling(swing_lb * 4, min_periods=1).min()
 
-        bull_gap = lo > hi.shift(2)
-        bear_gap = hi < lo.shift(2)
+        bull_gap = (lo > hi.shift(2)).to_numpy()
+        bear_gap = (hi < lo.shift(2)).to_numpy()
 
-        bull_fvg_low = pd.Series(np.where(bull_gap, hi.shift(2), np.nan), index=df_tf.index).ffill()
-        bull_fvg_high = pd.Series(np.where(bull_gap, lo, np.nan), index=df_tf.index).ffill()
-        bear_fvg_low = pd.Series(np.where(bear_gap, hi, np.nan), index=df_tf.index).ffill()
-        bear_fvg_high = pd.Series(np.where(bear_gap, lo.shift(2), np.nan), index=df_tf.index).ffill()
+        hi_arr = hi.to_numpy(dtype=float)
+        lo_arr = lo.to_numpy(dtype=float)
+        cl_arr = cl.to_numpy(dtype=float)
+        n = len(df_tf)
 
-        bull_invalid = cl < bull_fvg_low
-        bear_invalid = cl > bear_fvg_high
+        b_lows = np.full(n, np.nan)
+        b_highs = np.full(n, np.nan)
+        s_lows = np.full(n, np.nan)
+        s_highs = np.full(n, np.nan)
+        bull_inv_arr = np.zeros(n, dtype=bool)
+        bear_inv_arr = np.zeros(n, dtype=bool)
+
+        b_low = np.nan
+        b_high = np.nan
+        s_low = np.nan
+        s_high = np.nan
+
+        for i in range(n):
+            if i >= 2 and bull_gap[i]:
+                b_low, b_high = hi_arr[i - 2], lo_arr[i]
+            elif not np.isnan(b_low):
+                if cl_arr[i] < b_low:
+                    # Candle body closed cleanly below bullish FVG -> Inversion FVG (IFVG)
+                    bull_inv_arr[i] = True
+                    b_low, b_high = np.nan, np.nan
+                elif lo_arr[i] <= b_low:
+                    # 100% of bullish FVG filled/mitigated by price -> retire POI on subsequent bars
+                    b_lows[i], b_highs[i] = b_low, b_high
+                    b_low, b_high = np.nan, np.nan
+                    continue
+
+            if i >= 2 and bear_gap[i]:
+                s_low, s_high = hi_arr[i], lo_arr[i - 2]
+            elif not np.isnan(s_high):
+                if cl_arr[i] > s_high:
+                    # Candle body closed cleanly above bearish FVG -> Inversion FVG (IFVG)
+                    bear_inv_arr[i] = True
+                    s_low, s_high = np.nan, np.nan
+                elif hi_arr[i] >= s_high:
+                    # 100% of bearish FVG filled/mitigated by price -> retire POI on subsequent bars
+                    s_lows[i], s_highs[i] = s_low, s_high
+                    s_low, s_high = np.nan, np.nan
+                    continue
+
+            b_lows[i] = b_low
+            b_highs[i] = b_high
+            s_lows[i] = s_low
+            s_highs[i] = s_high
+
+        bull_fvg_low = pd.Series(b_lows, index=df_tf.index)
+        bull_fvg_high = pd.Series(b_highs, index=df_tf.index)
+        bear_fvg_low = pd.Series(s_lows, index=df_tf.index)
+        bear_fvg_high = pd.Series(s_highs, index=df_tf.index)
+        bull_invalid = pd.Series(bull_inv_arr, index=df_tf.index)
+        bear_invalid = pd.Series(bear_inv_arr, index=df_tf.index)
 
         bull_bos = (cl > prot_high.shift(1)) & ((cl - op) > 0.35 * atr)
         bear_bos = (cl < prot_low.shift(1)) & ((op - cl) > 0.35 * atr)
 
-        # Seed initial bias from candle body expansion so short cloud windows don't stall in NEUTRAL
         seed_dir = np.where(cl > op, "BUY", np.where(cl < op, "SELL", "NEUTRAL"))
         program = np.where(bull_bos | bear_invalid, "BUY", np.where(bear_bos | bull_invalid, "SELL", None))
         prog_series = pd.Series(program, index=df_tf.index, dtype="object").ffill()
@@ -146,10 +193,10 @@ class AdaptiveCascadeModel:
         out[f"{prefix}_erl_high"] = erl_high
         out[f"{prefix}_erl_low"] = erl_low
         out[f"{prefix}_atr"] = atr
-        out[f"{prefix}_bull_fvg_low"] = np.where(bull_invalid, np.nan, bull_fvg_low)
-        out[f"{prefix}_bull_fvg_high"] = np.where(bull_invalid, np.nan, bull_fvg_high)
-        out[f"{prefix}_bear_fvg_low"] = np.where(bear_invalid, np.nan, bear_fvg_low)
-        out[f"{prefix}_bear_fvg_high"] = np.where(bear_invalid, np.nan, bear_fvg_high)
+        out[f"{prefix}_bull_fvg_low"] = bull_fvg_low
+        out[f"{prefix}_bull_fvg_high"] = bull_fvg_high
+        out[f"{prefix}_bear_fvg_low"] = bear_fvg_low
+        out[f"{prefix}_bear_fvg_high"] = bear_fvg_high
         out[f"{prefix}_disp_ratio"] = (cl - op).abs() / atr.replace(0, np.nan)
         return out
 
@@ -160,12 +207,12 @@ class AdaptiveCascadeModel:
             df.index = df.index.tz_localize("UTC")
         df_est = df.tz_convert("Etc/GMT+4")
 
-        f_1m = self._compute_tf_features(df_est, "1m", swing_lb=5)
+        f_1m = self._compute_tf_features(df_est, "1m", swing_lb=8)
         aligned = pd.concat([df_est, f_1m], axis=1)
 
-        # Rolling 3-bar pullback extremes on 1m for IRL/POI mitigation detection
-        aligned["recent_low_3"] = aligned["low"].rolling(3, min_periods=1).min()
-        aligned["recent_high_3"] = aligned["high"].rolling(3, min_periods=1).max()
+        # Rolling 5-bar pullback extremes on 1m for IRL/POI mitigation detection
+        aligned["recent_low_5"] = aligned["low"].rolling(5, min_periods=1).min()
+        aligned["recent_high_5"] = aligned["high"].rolling(5, min_periods=1).max()
 
         tf_rules = [
             ("5min", "5min", 4),
@@ -211,35 +258,37 @@ class AdaptiveCascadeModel:
         return aligned
 
     def _has_irl_mitigation_or_sweep(
-        self, row: pd.Series, direction: str, gate_tf: str, exec_tf: str
+        self, row: pd.Series, direction: str, check_tfs: Tuple[str, ...]
     ) -> Tuple[bool, str]:
-        """Verify price actually retraced into an active FVG (IRL) or swept a swing before entry."""
+        """Verify price retraced into an unmitigated FVG (IRL) or swept a protected swing."""
         pip = self.spec["pip_size"]
         tol = 1.5 * pip
-        rec_lo = float(row.get("recent_low_3", row["low"]))
-        rec_hi = float(row.get("recent_high_3", row["high"]))
+        rec_lo = float(row.get("recent_low_5", row["low"]))
+        rec_hi = float(row.get("recent_high_5", row["high"]))
         close_px = float(row["close"])
 
         if direction == "BUY":
-            for tf in (exec_tf, gate_tf):
+            for tf in check_tfs:
                 fvg_hi = row.get(f"{tf}_bull_fvg_high")
                 fvg_lo = row.get(f"{tf}_bull_fvg_low")
                 if pd.notna(fvg_hi) and pd.notna(fvg_lo):
                     if rec_lo <= float(fvg_hi) + tol and close_px >= float(fvg_lo):
                         return True, f"Model_B_FVG_Retest({tf})"
-            prot_lo = row.get(f"{exec_tf}_prot_low")
-            if pd.notna(prot_lo) and rec_lo <= float(prot_lo) + tol and close_px > float(prot_lo):
-                return True, f"Model_A_Sweep_MSS({exec_tf})"
+            for tf in check_tfs:
+                prot_lo = row.get(f"{tf}_prot_low")
+                if pd.notna(prot_lo) and rec_lo <= float(prot_lo) + tol and close_px > float(prot_lo):
+                    return True, f"Model_A_Sweep_MSS({tf})"
         else:
-            for tf in (exec_tf, gate_tf):
+            for tf in check_tfs:
                 fvg_lo = row.get(f"{tf}_bear_fvg_low")
                 fvg_hi = row.get(f"{tf}_bear_fvg_high")
                 if pd.notna(fvg_lo) and pd.notna(fvg_hi):
                     if rec_hi >= float(fvg_lo) - tol and close_px <= float(fvg_hi):
                         return True, f"Model_B_FVG_Retest({tf})"
-            prot_hi = row.get(f"{exec_tf}_prot_high")
-            if pd.notna(prot_hi) and rec_hi >= float(prot_hi) - tol and close_px < float(prot_hi):
-                return True, f"Model_A_Sweep_MSS({exec_tf})"
+            for tf in check_tfs:
+                prot_hi = row.get(f"{tf}_prot_high")
+                if pd.notna(prot_hi) and rec_hi >= float(prot_hi) - tol and close_px < float(prot_hi):
+                    return True, f"Model_A_Sweep_MSS({tf})"
 
         return False, ""
 
@@ -377,33 +426,34 @@ class AdaptiveCascadeModel:
         return prob, mult
 
     def evaluate_bar_all(self, ts: pd.Timestamp, row: pd.Series) -> List[TradeSignal]:
-        """Evaluate SWING, INTRADAY, and SCALP setups only after confirmed IRL/POI mitigation."""
+        """Evaluate SWING, INTRADAY, and 5m-filtered SCALP setups."""
         signals: List[TradeSignal] = []
         session_win = get_session_window(ts)
         entry = round(float(row["close"]), self.decimals)
         op = float(row["open"])
 
         cascades = [
-            ("SWING", "W-H4-15m", "1W", "4h", "15min"),
-            ("INTRADAY", "D-H1-5m", "1D", "1h", "5min"),
-            ("SCALP", "H4-15m-1m", "4h", "15min", "1m"),
+            ("SWING", "W-H4-15m", "1W", "4h", "4h", "15min", ("15min", "1h", "4h")),
+            ("INTRADAY", "D-H1-5m", "1D", "1h", "1h", "5min", ("5min", "15min", "1h")),
+            ("SCALP", "H4-15m-5m-1m", "4h", "15min", "5min", "1m", ("5min", "15min")),
         ]
 
-        for trade_type, cascade_name, parent_tf, gate_tf, exec_tf in cascades:
+        for trade_type, cascade_name, parent_tf, gate_tf, bridge_tf, exec_tf, poi_tfs in cascades:
             p_prog = str(row.get(f"{parent_tf}_program", "NEUTRAL"))
             g_prog = str(row.get(f"{gate_tf}_program", "NEUTRAL"))
+            b_prog = str(row.get(f"{bridge_tf}_program", "NEUTRAL"))
             e_prog = str(row.get(f"{exec_tf}_program", "NEUTRAL"))
             g_state = str(row.get(f"{gate_tf}_state", ""))
 
-            if p_prog not in ("BUY", "SELL") or g_prog != p_prog or e_prog != p_prog:
+            if p_prog not in ("BUY", "SELL"):
+                continue
+            if g_prog != p_prog or b_prog != p_prog or e_prog != p_prog:
                 continue
 
-            # Require displacement candle body in the trade direction
             if (p_prog == "BUY" and entry <= op) or (p_prog == "SELL" and entry >= op):
                 continue
 
-            # Mandatory IRL FVG retest or ERL sweep before entry (eliminates momentum chasing)
-            mitigated, entry_model = self._has_irl_mitigation_or_sweep(row, p_prog, gate_tf, exec_tf)
+            mitigated, entry_model = self._has_irl_mitigation_or_sweep(row, p_prog, poi_tfs)
             if not mitigated:
                 continue
 
@@ -419,7 +469,7 @@ class AdaptiveCascadeModel:
             tp1, tp2, tp3, rr, tp2_lbl = targets
             macro_prog = str(row.get("1D_program", "NEUTRAL"))
             htf_aligned = macro_prog == p_prog
-            ifvg_flip = "IFVG" in g_state
+            ifvg_flip = "IFVG" in g_state or "IFVG" in str(row.get(f"{bridge_tf}_state", ""))
             is_sweep = "Sweep" in entry_model
             prob, mult = self._calibrate_confidence(row, p_prog, session_win, rr, htf_aligned, ifvg_flip, is_sweep)
 
@@ -429,7 +479,7 @@ class AdaptiveCascadeModel:
             zone_tag = "Discount" if (p_prog == "BUY" and entry <= (float(row.get("pdh", entry)) + float(row.get("pdl", entry))) / 2) else "Premium"
             thought = (
                 f"1) Parent Program ({parent_tf}): {p_prog} ({row.get(f'{parent_tf}_state', '')}) drawing to {tp2_lbl}. "
-                f"2) Gatekeeper ({gate_tf}): {g_prog} ({g_state} — aligned). "
+                f"2) Gate & Filter ({gate_tf}/{bridge_tf}): {g_prog} ({g_state} — aligned). "
                 f"3) Handoff ({exec_tf}): {entry_model} inside {zone_tag} during {session_win} "
                 f"[Calibrated Win Prob: {prob:.1%} | Risk: {mult}R]."
             )
@@ -439,7 +489,7 @@ class AdaptiveCascadeModel:
                     symbol=self.symbol,
                     trade_type=trade_type,
                     cascade=cascade_name,
-                    cycle_leg=f"{parent_tf}->{gate_tf}->{exec_tf}",
+                    cycle_leg=f"{parent_tf}->{gate_tf}->{bridge_tf}->{exec_tf}",
                     entry_model=entry_model,
                     session_window=session_win,
                     direction=p_prog,
