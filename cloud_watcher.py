@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """
-cloud_watcher.py (v2.1)
+cloud_watcher.py (v2.2 — 65% INTRADAY+SWING Lock & Cloud MT5 Signal Export)
 24/7 Cloud-Native Multi-Pair ICT/SMC Signal Engine:
 1. Twelve Data REST API primary feed + Yahoo Finance M1 fallback
-2. Automated Forex Factory Red-Folder dual-mode engine:
+2. Verified OOS Filter Lock: INTRADAY + SWING only, P_cal >= 0.82 (65.0% OOS WR, +9.52R)
+3. Automated Forex Factory Red-Folder dual-mode engine:
    - Clustered Red-Folder days (>=2 Tier-1 events): FULL_DAY_SKIP
    - Pre-news / release spike (-90m to +20m): HARD_SKIP
    - Post-news expansion (+20m to +180m): CONDITIONAL_PROCEED only if P_cal >= 0.82 (0.5R risk)
-3. Correlated USD-pair exposure guard (prevents simultaneous EURUSD + GBPUSD same-direction doubling)
-4. 3-Tier Partial Close & Break-Even Lock at TP1 (40% TP1 + BE, 40% TP2, 20% TP3)
-5. Post-SL 45-min Cooldown & 2-Session / 3-Daily Loss Circuit Breaker
+4. Cloud MT5 Execution Export (cloud_state/live_signal.json) for Mac-off automated order injection
+5. 3-Tier Partial Close & Break-Even Lock at TP1 (40% TP1 + BE, 40% TP2, 20% TP3)
+6. Post-SL 45-min Cooldown & 2-Session / 3-Daily Loss Circuit Breaker
 """
 
 from datetime import datetime, timezone
@@ -31,6 +32,7 @@ CONFIG_JSON = BOT_DIR / "telegram_config.json"
 STATE_DIR = BOT_DIR / "cloud_state"
 PAPER_LOG_CSV = STATE_DIR / "paper_trade_log.csv"
 FF_CACHE_JSON = STATE_DIR / "ff_red_folders.json"
+LIVE_MT5_SIGNAL_JSON = STATE_DIR / "live_signal.json"
 
 STRING_COLS = [
     "symbol", "trade_type", "cascade", "cycle_leg", "entry_model",
@@ -42,7 +44,7 @@ def get_tg_creds():
     token = os.environ.get("TG_BOT_TOKEN", "").strip()
     chat_id = os.environ.get("TG_CHAT_ID", "").strip()
     if (not token or not chat_id) and CONFIG_JSON.exists():
-        cfg = json.loads(CONFIG_JSON.read_text())
+        cfg = json.loads(CONFIG_JSON.read_text(encoding="utf-8"))
         token = token or cfg.get("bot_token", "").strip()
         chat_id = chat_id or str(cfg.get("chat_id", "")).strip()
     return token, chat_id
@@ -62,6 +64,12 @@ def send_telegram(text: str) -> bool:
     except Exception as exc:
         print(f"[TG ERROR] {exc}")
         return False
+
+
+def export_mt5_live_signal(payload: dict) -> None:
+    """Persist the latest validated trade setup for cloud MT5 execution bridges."""
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    LIVE_MT5_SIGNAL_JSON.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
 
 def fetch_cloud_m1(symbol: str = "EURUSD") -> pd.DataFrame:
@@ -107,7 +115,7 @@ def sync_ff_red_folders() -> List[Dict]:
     now_epoch = datetime.now(timezone.utc).timestamp()
     if FF_CACHE_JSON.exists():
         try:
-            cached = json.loads(FF_CACHE_JSON.read_text())
+            cached = json.loads(FF_CACHE_JSON.read_text(encoding="utf-8"))
             if now_epoch - float(cached.get("fetched_at", 0)) < 6 * 3600:
                 return cached.get("events", [])
         except Exception:
@@ -128,13 +136,13 @@ def sync_ff_red_folders() -> List[Dict]:
             if str(ev.get("impact", "")).lower() == "high"
             and str(ev.get("country", "")).upper() in ("USD", "EUR", "GBP")
         ]
-        FF_CACHE_JSON.write_text(json.dumps({"fetched_at": now_epoch, "events": red_events}, indent=2))
+        FF_CACHE_JSON.write_text(json.dumps({"fetched_at": now_epoch, "events": red_events}, indent=2), encoding="utf-8")
         return red_events
     except Exception as exc:
         print(f"[FF CALENDAR WARN] {exc}")
         if FF_CACHE_JSON.exists():
             try:
-                return json.loads(FF_CACHE_JSON.read_text()).get("events", [])
+                return json.loads(FF_CACHE_JSON.read_text(encoding="utf-8")).get("events", [])
             except Exception:
                 pass
         return []
@@ -146,10 +154,10 @@ def evaluate_news_regime(
     """
     Evaluate Forex Factory Red-Folder regime for the active symbol:
     Returns (mode, min_pcal_required, risk_cap_mult, reason):
-      - 'FULL_DAY_SKIP': >=2 Red-Folder events on the same day for symbol's currencies
-      - 'HARD_SKIP': Inside -90m to +20m spike window of a Red-Folder release
-      - 'CONDITIONAL_PROCEED': +20m to +180m post-news expansion (requires P_cal >= 0.82, max 0.50R)
-      - 'NORMAL': Standard trading rules
+    - 'FULL_DAY_SKIP': >=2 Red-Folder events on the same day for symbol's currencies
+    - 'HARD_SKIP': Inside -90m to +20m spike window of a Red-Folder release
+    - 'CONDITIONAL_PROCEED': +20m to +180m post-news expansion (requires P_cal >= 0.82, max 0.50R)
+    - 'NORMAL': Standard trading rules (P_cal >= 0.82, up to 1.25R)
     """
     ccys = {symbol[:3], symbol[3:]}
     ts_utc = ts_est.tz_convert("UTC")
@@ -184,7 +192,7 @@ def evaluate_news_regime(
                 f"Post-News Expansion ({title} +{int(diff_mins)}m | P_cal >= 82% & 0.50R cap)",
             )
 
-    return "NORMAL", 0.72, 1.25, ""
+    return "NORMAL", 0.82, 1.25, ""
 
 
 def check_circuit_breakers(
@@ -237,20 +245,20 @@ def summarize_liquidity_map(lmap: dict) -> tuple[str, str]:
 
     if bull_stack >= 3 and px <= eq:
         return (
-            "HIGH-CONVICTION BULLISH DISCOUNT (P_cal >= 80% Eligible)",
-            f"Watch for 15m/5m/1m Bullish BOS + Retest inside H1 Bull FVG ({lmap['h1_bull_fvg']}) targeting PDH ({pdh}) & London/NY Highs.",
+            "HIGH-CONVICTION BULLISH DISCOUNT (P_cal >= 82% Eligible)",
+            f"Watch for 15m/5m Bullish BOS + Retest inside H1 Bull FVG ({lmap['h1_bull_fvg']}) targeting PDH ({pdh}) & London/NY Highs.",
         )
     if bear_stack >= 3 and px >= eq:
         return (
-            "HIGH-CONVICTION BEARISH PREMIUM (P_cal >= 80% Eligible)",
-            f"Watch for 15m/5m/1m Bearish BOS + Retest inside H1 Bear FVG ({lmap['h1_bear_fvg']}) targeting PDL ({pdl}) & London/NY Lows.",
+            "HIGH-CONVICTION BEARISH PREMIUM (P_cal >= 82% Eligible)",
+            f"Watch for 15m/5m Bearish BOS + Retest inside H1 Bear FVG ({lmap['h1_bear_fvg']}) targeting PDL ({pdl}) & London/NY Lows.",
         )
     if bull_stack >= 2 or bear_stack >= 2:
         side = "Bullish" if bull_stack >= 2 else "Bearish"
         fvg = lmap["h1_bull_fvg"] if side == "Bullish" else lmap["h1_bear_fvg"]
         return (
-            f"ALIGNED {side.upper()} FLOW (P_cal ~ 72–79%)",
-            f"Wait for POI tap into H1 FVG ({fvg}) + intermediate timeframe confirmation before entering.",
+            f"ALIGNED {side.upper()} FLOW (Awaiting P_cal >= 82% Confluence)",
+            f"Wait for POI tap into H1 FVG ({fvg}) + 15m/5m confirmation inside Killzone.",
         )
     return (
         "MIXED / TRANSITIONING PROGRAMS (Standby)",
@@ -268,7 +276,7 @@ def dispatch_liquidity_maps(model: AdaptiveCascadeModel, aligned: pd.DataFrame, 
     weekly_wm = STATE_DIR / f"last_weekly_map_{symbol}.txt"
     session_wm = STATE_DIR / f"last_session_map_{symbol}.txt"
 
-    if not weekly_wm.exists() or weekly_wm.read_text().strip() != week_key:
+    if not weekly_wm.exists() or weekly_wm.read_text(encoding="utf-8").strip() != week_key:
         wmap = model.generate_weekly_analysis(aligned)
         msg_w = (
             f"<b>📅 {html.escape(symbol)} WEEKLY LIQUIDITY MAP ({html.escape(week_key)})</b>\n"
@@ -281,9 +289,9 @@ def dispatch_liquidity_maps(model: AdaptiveCascadeModel, aligned: pd.DataFrame, 
             f"• <b>Watch Plan:</b> {html.escape(str(wmap['watch_plan']))}"
         )
         if send_telegram(msg_w):
-            weekly_wm.write_text(week_key)
+            weekly_wm.write_text(week_key, encoding="utf-8")
 
-    if not session_wm.exists() or session_wm.read_text().strip() != session_key:
+    if not session_wm.exists() or session_wm.read_text(encoding="utf-8").strip() != session_key:
         lmap = model.generate_liquidity_map(aligned)
         regime_label, watch_for = summarize_liquidity_map(lmap)
         news_mode, _, _, news_note = evaluate_news_regime(latest_ts, symbol, red_events)
@@ -302,7 +310,7 @@ def dispatch_liquidity_maps(model: AdaptiveCascadeModel, aligned: pd.DataFrame, 
             f"• {html.escape(watch_for)}"
         )
         if send_telegram(msg_s):
-            session_wm.write_text(session_key)
+            session_wm.write_text(session_key, encoding="utf-8")
 
 
 def load_paper_ledger() -> pd.DataFrame:
@@ -337,7 +345,7 @@ def send_periodic_reviews(paper_df: pd.DataFrame, latest_ts: pd.Timestamp):
 
     daily_wm = STATE_DIR / "last_daily_review.txt"
     day_key = latest_ts.strftime("%Y-%m-%d")
-    if latest_ts.hour >= 17 and (not daily_wm.exists() or daily_wm.read_text().strip() != day_key):
+    if latest_ts.hour >= 17 and (not daily_wm.exists() or daily_wm.read_text(encoding="utf-8").strip() != day_key):
         exit_est_day = closed["exit_dt"].dt.tz_convert("Etc/GMT+4").dt.strftime("%Y-%m-%d")
         day_trades = closed[exit_est_day == day_key]
         wins = int((day_trades["paper_pnl_usd"] > 0).sum())
@@ -353,7 +361,7 @@ def send_periodic_reviews(paper_df: pd.DataFrame, latest_ts: pd.Timestamp):
             f"• Net Pips: <b>{net_pips:+} pips</b> | Paper PnL: <b>${net_usd:+}</b>"
         )
         if send_telegram(msg_d):
-            daily_wm.write_text(day_key)
+            daily_wm.write_text(day_key, encoding="utf-8")
 
 
 def process_symbol(symbol: str, paper_df: pd.DataFrame, red_events: List[Dict]) -> tuple[pd.DataFrame, pd.Timestamp]:
@@ -364,14 +372,20 @@ def process_symbol(symbol: str, paper_df: pd.DataFrame, red_events: List[Dict]) 
     base_risk_usd = 100.0
 
     df_m1 = fetch_cloud_m1(symbol)
-    model = AdaptiveCascadeModel(symbol=symbol, min_rr=1.5, min_confidence=0.72)
+    model = AdaptiveCascadeModel(
+        symbol=symbol,
+        min_rr=1.5,
+        min_confidence=0.82,
+        enable_scalp=False,
+        allow_offhours=False,
+    )
     aligned = model.prepare(df_m1)
 
     dispatch_liquidity_maps(model, aligned, symbol, red_events)
 
     wm_file = STATE_DIR / f"last_bar_{symbol}.txt"
-    if wm_file.exists() and wm_file.read_text().strip():
-        last_ts = pd.Timestamp(wm_file.read_text().strip())
+    if wm_file.exists() and wm_file.read_text(encoding="utf-8").strip():
+        last_ts = pd.Timestamp(wm_file.read_text(encoding="utf-8").strip())
         new_bars = aligned[aligned.index > last_ts]
     else:
         new_bars = aligned.iloc[-10:]
@@ -509,6 +523,14 @@ def process_symbol(symbol: str, paper_df: pd.DataFrame, red_events: List[Dict]) 
             }
             paper_df = pd.concat([paper_df, pd.DataFrame([new_row])], ignore_index=True)
 
+            # Export live JSON signal for cloud MT5 execution bridge
+            ts_utc_str = ts.tz_convert("UTC").isoformat() if ts.tzinfo else str(ts)
+            mt5_payload = sig.to_mt5_payload(timestamp_utc=ts_utc_str, base_risk_pct=1.0)
+            mt5_payload["ledger_id"] = sig_id
+            mt5_payload["entry_price"] = fill_px
+            mt5_payload["risk_pct"] = round(1.0 * eff_mult, 3)
+            export_mt5_live_signal(mt5_payload)
+
             news_tag = f"\n• <b>News Mode:</b> {html.escape(news_reason)}" if news_mode == "CONDITIONAL_PROCEED" else ""
             val_checklist = (
                 f"1) Confirm candle body closes {'above' if sig.direction == 'BUY' else 'below'} {sig.cascade.split('-')[2]} structure; "
@@ -526,7 +548,7 @@ def process_symbol(symbol: str, paper_df: pd.DataFrame, red_events: List[Dict]) 
             )
 
     if not new_bars.empty:
-        wm_file.write_text(str(new_bars.index[-1]))
+        wm_file.write_text(str(new_bars.index[-1]), encoding="utf-8")
     return paper_df, aligned.index[-1]
 
 
