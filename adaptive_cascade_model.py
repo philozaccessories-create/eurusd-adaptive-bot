@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
 """
-adaptive_cascade_model.py (v2.5 — Production INTRADAY+SWING Engine & Cloud MT5 Export)
+adaptive_cascade_model.py (v2.6 — Pure Signal Generation Engine | INTRADAY+SWING 65% WR Lock)
 Institutional Fractal ICT/SMC Cascade Model:
 1. Principle #0: Self-similar ERL -> Displacement/MSS -> Retracement to IRL -> Expansion across 1W..1m
 2. Price-Action FVG Retirement: FVGs remain active until 100% mitigated by price or inverted (IFVG)
 3. Verified OOS Filter Lock: INTRADAY (1D->1h->5m) + SWING (1W->4h->15m) at P_cal >= 0.82 (65.0% OOS WR)
 4. Strict SL floors & ceilings by cascade (SCALP: 5-10p on 5m, INTRADAY: 8-22p on 15m, SWING: 15-45p on 1h)
-5. Zero look-ahead completed-bar (.shift(1)) HTF resampling & distinct TP1/TP2/TP3 + MT5 JSON export
+5. Zero look-ahead completed-bar (.shift(1)) HTF resampling & distinct TP1/TP2/TP3
 """
 
 from dataclasses import dataclass
-import hashlib
 from typing import Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
@@ -87,29 +86,6 @@ class TradeSignal:
     confidence_prob: float
     risk_multiplier: float
     thought_process: str
-
-    def to_mt5_payload(self, timestamp_utc: str, base_risk_pct: float = 1.0) -> dict:
-        """Serialize signal into a deterministic JSON payload for cloud MT5 execution."""
-        raw_key = f"{self.symbol}|{self.trade_type}|{self.direction}|{self.entry_price}|{self.stop_loss}|{timestamp_utc[:13]}"
-        signal_id = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()[:16]
-        return {
-            "signal_id": signal_id,
-            "timestamp_utc": timestamp_utc,
-            "symbol": self.symbol,
-            "trade_type": self.trade_type,
-            "cascade": self.cascade,
-            "direction": self.direction,
-            "entry_price": self.entry_price,
-            "stop_loss": self.stop_loss,
-            "tp1": self.tp1_1r,
-            "tp2": self.tp2_erl,
-            "tp3": self.tp3_macro,
-            "risk_reward": self.risk_reward,
-            "confidence_prob": self.confidence_prob,
-            "risk_pct": round(base_risk_pct * self.risk_multiplier, 3),
-            "entry_model": self.entry_model,
-            "session_window": self.session_window,
-        }
 
 
 class AdaptiveCascadeModel:
