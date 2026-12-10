@@ -1,9 +1,9 @@
 name: EURUSD 24/7 Cloud Signal Watcher
 
 on:
+  workflow_dispatch:
   schedule:
     - cron: '*/5 * * * 1-5'
-  workflow_dispatch:
 
 permissions:
   contents: write
@@ -25,6 +25,8 @@ jobs:
 
       - name: Run Cloud Signal & Liquidity Cycle
         env:
+          TWELVEDATA_API_KEY: ${{ secrets.TWELVEDATA_API_KEY }}
+          WATCH_SYMBOLS: ${{ vars.WATCH_SYMBOLS || 'EURUSD' }}
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
         run: python cloud_watcher.py
