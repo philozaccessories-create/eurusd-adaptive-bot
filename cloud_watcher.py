@@ -2,14 +2,14 @@
 """
 cloud_watcher.py (v2.0)
 24/7 Cloud-Native Multi-Pair ICT/SMC Signal Engine:
-1. OANDA v20 REST API primary feed (America/New_York aligned) + iTick / Yahoo fallbacks
-2. Multi-pair loop (default: EURUSD; configurable via WATCH_SYMBOLS="EURUSD,GBPUSD,XAUUSD")
-3. Calibrated Confidence Probability gating (P_cal >= 0.72) & confidence-scaled position sizing
-4. 3-Tier Partial Close & Automatic Break-Even Lock at TP1 (40% TP1 + BE, 40% TP2, 20% TP3)
-5. Post-SL 45-min Cooldown, 2-Session / 3-Daily Loss Circuit Breaker, and Tier-1 Macro News Blackout
+1. Twelve Data REST API primary feed (clean institutional FX M1 candles) + Yahoo Finance fallback
+2. Multi-pair loop (default: EURUSD; configurable via WATCH_SYMBOLS="EURUSD,GBPUSD")
+3. Correlated USD-pair exposure guard (prevents simultaneous EURUSD + GBPUSD same-direction doubling)
+4. Calibrated Confidence Probability gating (P_cal >= 0.72) & confidence-scaled position sizing
+5. 3-Tier Partial Close & Automatic Break-Even Lock at TP1 (40% TP1 + BE, 40% TP2, 20% TP3)
+6. Post-SL 45-min Cooldown, 2-Session / 3-Daily Loss Circuit Breaker, and Tier-1 Macro News Blackout
 """
 
-from datetime import datetime, timezone
 import html
 import json
 import os
@@ -32,12 +32,6 @@ PAPER_LOG_CSV = STATE_DIR / "paper_trade_log.csv"
 STRING_COLS = [
     "symbol", "trade_type", "cascade", "cycle_leg", "entry_model",
     "session_window", "direction", "entry_time_est", "status", "exit_time_est"
-]
-
-# Tier-1 Recurring US/Eurozone Macro Release Windows (EST / UTC-4): FOMC (14:00), NFP/CPI (08:30), ECB (08:15)
-TIER1_RECURRING_WINDOWS_EST = [
-    (8 * 60 + 0, 9 * 60 + 0),     # 08:00 - 09:00 EST (NFP / CPI / ECB rate decision window)
-    (13 * 60 + 30, 15 * 60 + 0),  # 13:30 - 15:00 EST (FOMC rate decision & press conference window)
 ]
 
 
@@ -70,54 +64,29 @@ def send_telegram(text: str) -> bool:
 def fetch_cloud_m1(symbol: str = "EURUSD") -> pd.DataFrame:
     """
     Fetch M1 OHLC bars in priority order:
-    1) OANDA v20 REST API (America/New_York 17:00 aligned, zero phantom wicks)
-    2) iTick Forex API
-    3) Yahoo Finance M1 fallback
+    1) Twelve Data REST API (institutional FX composite feed, zero broker KYC)
+    2) Yahoo Finance M1 fallback
     """
-    sym_clean = symbol.upper().replace("_", "")
-    oanda_token = os.environ.get("OANDA_API_TOKEN", "").strip()
-    oanda_env = os.environ.get("OANDA_ENV", "practice").strip().lower()
+    sym_clean = symbol.upper().replace("_", "").replace("/", "")
+    td_key = os.environ.get("TWELVEDATA_API_KEY", "").strip()
 
-    if oanda_token:
-        instrument = f"{sym_clean[:3]}_{sym_clean[3:]}"
-        host = "api-fxtrade.oanda.com" if oanda_env == "live" else "api-fxpractice.oanda.com"
+    if td_key:
+        td_symbol = f"{sym_clean[:3]}/{sym_clean[3:]}"
         url = (
-            f"https://{host}/v3/instruments/{instrument}/candles"
-            f"?granularity=M1&count=2500&price=M&alignmentTimezone=America%2FNew_York&dailyAlignment=17"
+            f"https://api.twelvedata.com/time_series"
+            f"?symbol={td_symbol}&interval=1min&outputsize=2500&timezone=UTC&apikey={td_key}"
         )
-        req = urllib.request.Request(
-            url,
-            headers={"Authorization": f"Bearer {oanda_token}", "Accept-Datetime-Format": "UNIX"},
-        )
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
         with urllib.request.urlopen(req, timeout=15) as resp:
             raw = json.loads(resp.read().decode("utf-8"))
-        rows = []
-        for c in raw.get("candles", []):
-            if not c.get("complete", False):
-                continue
-            mid = c["mid"]
-            rows.append({
-                "timestamp": pd.to_datetime(float(c["time"]), unit="s", utc=True),
-                "open": float(mid["o"]),
-                "high": float(mid["h"]),
-                "low": float(mid["l"]),
-                "close": float(mid["c"]),
-                "volume": float(c.get("volume", 0)),
-            })
-        if rows:
-            return pd.DataFrame(rows).set_index("timestamp").sort_index()
-
-    itick_token = os.environ.get("ITICK_API_TOKEN", "").strip()
-    if itick_token:
-        url = f"https://api.itick.org/forex/kline?region=GB&code={sym_clean}&kType=1&limit=1500"
-        req = urllib.request.Request(url, headers={"accept": "application/json", "token": itick_token})
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            raw = json.loads(resp.read().decode("utf-8"))
-        rows = raw.get("data", [])
-        df = pd.DataFrame(rows)
-        df["timestamp"] = pd.to_datetime(df["t"], unit="ms", utc=True)
-        df = df.rename(columns={"o": "open", "h": "high", "l": "low", "c": "close", "v": "volume"})
-        return df.set_index("timestamp")[["open", "high", "low", "close"]].astype(float).sort_index()
+        values = raw.get("values", [])
+        if values:
+            df = pd.DataFrame(values)
+            df["timestamp"] = pd.to_datetime(df["datetime"], utc=True)
+            df = df.set_index("timestamp")[["open", "high", "low", "close"]].astype(float)
+            return df[~df.index.duplicated(keep="last")].sort_index()
+        if raw.get("status") == "error":
+            print(f"[TWELVEDATA WARN] {sym_clean}: {raw.get('message', 'unknown error')} — falling back to Yahoo")
 
     yahoo_ticker = "GC=F" if sym_clean == "XAUUSD" else f"{sym_clean}=X"
     url_1m = f"https://query1.finance.yahoo.com/v8/finance/chart/{yahoo_ticker}?interval=1m&range=7d"
@@ -153,7 +122,7 @@ def is_news_blackout(ts_est: pd.Timestamp) -> Tuple[bool, str]:
         if 7 * 60 + 30 <= mins <= 9 * 60 + 30:
             return True, "NFP Release Window"
 
-    # Daily Tier-1 macro release release spike buffer (15m before/after 08:30 & 14:00 EST)
+    # Daily Tier-1 macro release spike buffer (15m before/after 08:30 & 14:00 EST)
     mins = ts_est.hour * 60 + ts_est.minute
     if (8 * 60 + 15 <= mins <= 8 * 60 + 45) or (13 * 60 + 45 <= mins <= 14 * 60 + 30):
         return True, "Tier-1 Macro Release Buffer (08:30 / 14:00 EST)"
@@ -177,13 +146,12 @@ def check_circuit_breakers(
     if closed.empty:
         return False, ""
 
-    closed["exit_dt"] = pd.to_datetime(closed["exit_time_est"], errors="coerce")
+    closed["exit_dt"] = pd.to_datetime(closed["exit_time_est"], utc=True, errors="coerce")
     day_str = ts_est.strftime("%Y-%m-%d")
+    exit_est_str = closed["exit_dt"].dt.tz_convert("Etc/GMT+4").dt.strftime("%Y-%m-%d")
 
     # 1. Daily loss cap (3 losses per day)
-    today_losses = closed[
-        (closed["exit_dt"].dt.strftime("%Y-%m-%d") == day_str) & (closed["status"] == "SL_HIT")
-    ]
+    today_losses = closed[(exit_est_str == day_str) & (closed["status"] == "SL_HIT")]
     if len(today_losses) >= 3:
         return True, f"Daily circuit breaker active ({len(today_losses)} SL hits today)"
 
@@ -201,9 +169,8 @@ def check_circuit_breakers(
     if not same_dir_sl.empty:
         last_sl_ts = same_dir_sl["exit_dt"].max()
         if pd.notna(last_sl_ts):
-            if last_sl_ts.tzinfo is None:
-                last_sl_ts = last_sl_ts.tz_localize(ts_est.tzinfo)
-            mins_since = (ts_est - last_sl_ts).total_seconds() / 60.0
+            ts_utc = ts_est.tz_convert("UTC")
+            mins_since = (ts_utc - last_sl_ts).total_seconds() / 60.0
             if 0 <= mins_since < 45.0:
                 return True, f"Post-SL 45m cooldown active ({int(45 - mins_since)}m remaining)"
 
@@ -320,7 +287,8 @@ def send_periodic_reviews(paper_df: pd.DataFrame, latest_ts: pd.Timestamp):
     daily_wm = STATE_DIR / "last_daily_review.txt"
     day_key = latest_ts.strftime("%Y-%m-%d")
     if latest_ts.hour >= 17 and (not daily_wm.exists() or daily_wm.read_text().strip() != day_key):
-        day_trades = closed[closed["exit_dt"].dt.strftime("%Y-%m-%d") == day_key]
+        exit_est_day = closed["exit_dt"].dt.tz_convert("Etc/GMT+4").dt.strftime("%Y-%m-%d")
+        day_trades = closed[exit_est_day == day_key]
         wins = int((day_trades["paper_pnl_usd"] > 0).sum())
         losses = int((day_trades["paper_pnl_usd"] < 0).sum())
         bes = int((day_trades["paper_pnl_usd"] == 0).sum())
@@ -442,8 +410,8 @@ def process_symbol(symbol: str, paper_df: pd.DataFrame) -> tuple[pd.DataFrame, p
                     f"• Total Trade Profit: <b>+${total_pnl}</b> ({round(pips, 1):+} pips)"
                 )
 
-        # 2. Evaluate New Signals with News Blackout & Circuit Breaker Guardrails
-        blackout, blackout_reason = is_news_blackout(ts)
+        # 2. Evaluate New Signals with News Blackout, Correlation Guard & Circuit Breakers
+        blackout, _ = is_news_blackout(ts)
         if blackout:
             continue
 
@@ -455,6 +423,15 @@ def process_symbol(symbol: str, paper_df: pd.DataFrame) -> tuple[pd.DataFrame, p
                 & (paper_df["direction"] == sig.direction)
             ]
             if not dup.empty:
+                continue
+
+            # Prevent simultaneous same-direction USD exposure across EURUSD & GBPUSD
+            usd_pair_dup = paper_df[
+                (paper_df["status"] == "OPEN")
+                & (paper_df["symbol"].isin(["EURUSD", "GBPUSD"]))
+                & (paper_df["direction"] == sig.direction)
+            ]
+            if not usd_pair_dup.empty:
                 continue
 
             tripped, _ = check_circuit_breakers(paper_df, ts, symbol, sig.direction, sig.session_window)
