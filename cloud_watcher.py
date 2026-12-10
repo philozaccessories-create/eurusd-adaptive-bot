@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-cloud_watcher.py (v2.2 — 65% INTRADAY+SWING Lock & Cloud MT5 Signal Export)
+cloud_watcher.py (v2.3 — Strict Signal Generation & 65% WR Filter Lock)
 24/7 Cloud-Native Multi-Pair ICT/SMC Signal Engine:
 1. Twelve Data REST API primary feed + Yahoo Finance M1 fallback
 2. Verified OOS Filter Lock: INTRADAY + SWING only, P_cal >= 0.82 (65.0% OOS WR, +9.52R)
@@ -8,7 +8,7 @@ cloud_watcher.py (v2.2 — 65% INTRADAY+SWING Lock & Cloud MT5 Signal Export)
    - Clustered Red-Folder days (>=2 Tier-1 events): FULL_DAY_SKIP
    - Pre-news / release spike (-90m to +20m): HARD_SKIP
    - Post-news expansion (+20m to +180m): CONDITIONAL_PROCEED only if P_cal >= 0.82 (0.5R risk)
-4. Cloud MT5 Execution Export (cloud_state/live_signal.json) for Mac-off automated order injection
+4. Correlated USD-pair exposure guard (prevents simultaneous EURUSD + GBPUSD same-direction doubling)
 5. 3-Tier Partial Close & Break-Even Lock at TP1 (40% TP1 + BE, 40% TP2, 20% TP3)
 6. Post-SL 45-min Cooldown & 2-Session / 3-Daily Loss Circuit Breaker
 """
@@ -32,7 +32,6 @@ CONFIG_JSON = BOT_DIR / "telegram_config.json"
 STATE_DIR = BOT_DIR / "cloud_state"
 PAPER_LOG_CSV = STATE_DIR / "paper_trade_log.csv"
 FF_CACHE_JSON = STATE_DIR / "ff_red_folders.json"
-LIVE_MT5_SIGNAL_JSON = STATE_DIR / "live_signal.json"
 
 STRING_COLS = [
     "symbol", "trade_type", "cascade", "cycle_leg", "entry_model",
@@ -64,12 +63,6 @@ def send_telegram(text: str) -> bool:
     except Exception as exc:
         print(f"[TG ERROR] {exc}")
         return False
-
-
-def export_mt5_live_signal(payload: dict) -> None:
-    """Persist the latest validated trade setup for cloud MT5 execution bridges."""
-    STATE_DIR.mkdir(parents=True, exist_ok=True)
-    LIVE_MT5_SIGNAL_JSON.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
 
 def fetch_cloud_m1(symbol: str = "EURUSD") -> pd.DataFrame:
@@ -522,14 +515,6 @@ def process_symbol(symbol: str, paper_df: pd.DataFrame, red_events: List[Dict]) 
                 "pips_result": np.nan, "paper_pnl_usd": np.nan,
             }
             paper_df = pd.concat([paper_df, pd.DataFrame([new_row])], ignore_index=True)
-
-            # Export live JSON signal for cloud MT5 execution bridge
-            ts_utc_str = ts.tz_convert("UTC").isoformat() if ts.tzinfo else str(ts)
-            mt5_payload = sig.to_mt5_payload(timestamp_utc=ts_utc_str, base_risk_pct=1.0)
-            mt5_payload["ledger_id"] = sig_id
-            mt5_payload["entry_price"] = fill_px
-            mt5_payload["risk_pct"] = round(1.0 * eff_mult, 3)
-            export_mt5_live_signal(mt5_payload)
 
             news_tag = f"\n• <b>News Mode:</b> {html.escape(news_reason)}" if news_mode == "CONDITIONAL_PROCEED" else ""
             val_checklist = (
