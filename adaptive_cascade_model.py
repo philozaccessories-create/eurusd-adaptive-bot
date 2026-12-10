@@ -136,8 +136,8 @@ class AdaptiveCascadeModel:
         bull_bos = (cl > prot_high.shift(1)) & ((cl - op) > 0.35 * atr)
         bear_bos = (cl < prot_low.shift(1)) & ((op - cl) > 0.35 * atr)
 
-        program = np.where(bull_bos | bear_invalid, "BUY", np.where(bear_bos | bull_invalid, "SELL", np.nan))
-        program = pd.Series(program, index=df_tf.index).ffill().fillna("NEUTRAL")
+       program = np.where(bull_bos | bear_invalid, "BUY", np.where(bear_bos | bull_invalid, "SELL", None))
+    program = pd.Series(program, index=df_tf.index, dtype="object").ffill().fillna("NEUTRAL")
 
         state = np.where(
             bear_invalid, "IFVG_BULLISH_FLIP",
