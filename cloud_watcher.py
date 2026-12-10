@@ -1,21 +1,24 @@
 #!/usr/bin/env python3
 """
-cloud_watcher.py (v2.0)
+cloud_watcher.py (v2.1)
 24/7 Cloud-Native Multi-Pair ICT/SMC Signal Engine:
-1. Twelve Data REST API primary feed (clean institutional FX M1 candles) + Yahoo Finance fallback
-2. Multi-pair loop (default: EURUSD; configurable via WATCH_SYMBOLS="EURUSD,GBPUSD")
+1. Twelve Data REST API primary feed + Yahoo Finance M1 fallback
+2. Automated Forex Factory Red-Folder dual-mode engine:
+   - Clustered Red-Folder days (>=2 Tier-1 events): FULL_DAY_SKIP
+   - Pre-news / release spike (-90m to +20m): HARD_SKIP
+   - Post-news expansion (+20m to +180m): CONDITIONAL_PROCEED only if P_cal >= 0.82 (0.5R risk)
 3. Correlated USD-pair exposure guard (prevents simultaneous EURUSD + GBPUSD same-direction doubling)
-4. Calibrated Confidence Probability gating (P_cal >= 0.72) & confidence-scaled position sizing
-5. 3-Tier Partial Close & Automatic Break-Even Lock at TP1 (40% TP1 + BE, 40% TP2, 20% TP3)
-6. Post-SL 45-min Cooldown, 2-Session / 3-Daily Loss Circuit Breaker, and Tier-1 Macro News Blackout
+4. 3-Tier Partial Close & Break-Even Lock at TP1 (40% TP1 + BE, 40% TP2, 20% TP3)
+5. Post-SL 45-min Cooldown & 2-Session / 3-Daily Loss Circuit Breaker
 """
 
+from datetime import datetime, timezone
 import html
 import json
 import os
 from pathlib import Path
 import sys
-from typing import Tuple
+from typing import Dict, List, Tuple
 import urllib.request
 import numpy as np
 import pandas as pd
@@ -25,9 +28,9 @@ sys.path.insert(0, str(BOT_DIR))
 from adaptive_cascade_model import AdaptiveCascadeModel, PAIR_SPECS, get_session_window
 
 CONFIG_JSON = BOT_DIR / "telegram_config.json"
-NEWS_BLACKOUT_JSON = BOT_DIR / "news_blackout.json"
 STATE_DIR = BOT_DIR / "cloud_state"
 PAPER_LOG_CSV = STATE_DIR / "paper_trade_log.csv"
+FF_CACHE_JSON = STATE_DIR / "ff_red_folders.json"
 
 STRING_COLS = [
     "symbol", "trade_type", "cascade", "cycle_leg", "entry_model",
@@ -62,11 +65,7 @@ def send_telegram(text: str) -> bool:
 
 
 def fetch_cloud_m1(symbol: str = "EURUSD") -> pd.DataFrame:
-    """
-    Fetch M1 OHLC bars in priority order:
-    1) Twelve Data REST API (institutional FX composite feed, zero broker KYC)
-    2) Yahoo Finance M1 fallback
-    """
+    """Fetch M1 OHLC bars from Twelve Data API with Yahoo Finance fallback."""
     sym_clean = symbol.upper().replace("_", "").replace("/", "")
     td_key = os.environ.get("TWELVEDATA_API_KEY", "").strip()
 
@@ -103,42 +102,95 @@ def fetch_cloud_m1(symbol: str = "EURUSD") -> pd.DataFrame:
     return df[~df.index.duplicated(keep="last")].sort_index()
 
 
-def is_news_blackout(ts_est: pd.Timestamp) -> Tuple[bool, str]:
-    """Check custom news_blackout.json dates + recurring Tier-1 US/ECB release windows."""
-    if NEWS_BLACKOUT_JSON.exists():
+def sync_ff_red_folders() -> List[Dict]:
+    """Download and cache Forex Factory weekly High-Impact (Red-Folder) events every 6 hours."""
+    now_epoch = datetime.now(timezone.utc).timestamp()
+    if FF_CACHE_JSON.exists():
         try:
-            events = json.loads(NEWS_BLACKOUT_JSON.read_text())
-            for ev in events:
-                start_ts = pd.Timestamp(ev["start_est"])
-                end_ts = pd.Timestamp(ev["end_est"])
-                if start_ts <= ts_est <= end_ts:
-                    return True, ev.get("label", "Scheduled Tier-1 News Blackout")
+            cached = json.loads(FF_CACHE_JSON.read_text())
+            if now_epoch - float(cached.get("fetched_at", 0)) < 6 * 3600:
+                return cached.get("events", [])
         except Exception:
             pass
 
-    # First Friday of month NFP window (07:30 - 09:30 EST)
-    if ts_est.weekday() == 4 and ts_est.day <= 7:
-        mins = ts_est.hour * 60 + ts_est.minute
-        if 7 * 60 + 30 <= mins <= 9 * 60 + 30:
-            return True, "NFP Release Window"
+    url = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            raw_events = json.loads(resp.read().decode("utf-8"))
+        red_events = [
+            {
+                "title": ev.get("title", "High-Impact Event"),
+                "country": str(ev.get("country", "")).upper(),
+                "date": ev.get("date", ""),
+            }
+            for ev in raw_events
+            if str(ev.get("impact", "")).lower() == "high"
+            and str(ev.get("country", "")).upper() in ("USD", "EUR", "GBP")
+        ]
+        FF_CACHE_JSON.write_text(json.dumps({"fetched_at": now_epoch, "events": red_events}, indent=2))
+        return red_events
+    except Exception as exc:
+        print(f"[FF CALENDAR WARN] {exc}")
+        if FF_CACHE_JSON.exists():
+            try:
+                return json.loads(FF_CACHE_JSON.read_text()).get("events", [])
+            except Exception:
+                pass
+        return []
 
-    # Daily Tier-1 macro release spike buffer (15m before/after 08:30 & 14:00 EST)
-    mins = ts_est.hour * 60 + ts_est.minute
-    if (8 * 60 + 15 <= mins <= 8 * 60 + 45) or (13 * 60 + 45 <= mins <= 14 * 60 + 30):
-        return True, "Tier-1 Macro Release Buffer (08:30 / 14:00 EST)"
 
-    return False, ""
+def evaluate_news_regime(
+    ts_est: pd.Timestamp, symbol: str, red_events: List[Dict]
+) -> Tuple[str, float, float, str]:
+    """
+    Evaluate Forex Factory Red-Folder regime for the active symbol:
+    Returns (mode, min_pcal_required, risk_cap_mult, reason):
+      - 'FULL_DAY_SKIP': >=2 Red-Folder events on the same day for symbol's currencies
+      - 'HARD_SKIP': Inside -90m to +20m spike window of a Red-Folder release
+      - 'CONDITIONAL_PROCEED': +20m to +180m post-news expansion (requires P_cal >= 0.82, max 0.50R)
+      - 'NORMAL': Standard trading rules
+    """
+    ccys = {symbol[:3], symbol[3:]}
+    ts_utc = ts_est.tz_convert("UTC")
+    day_str = ts_est.strftime("%Y-%m-%d")
+
+    relevant_today = []
+    for ev in red_events:
+        if ev.get("country") not in ccys or not ev.get("date"):
+            continue
+        try:
+            ev_ts = pd.Timestamp(ev["date"])
+            ev_utc = ev_ts.tz_convert("UTC") if ev_ts.tzinfo else ev_ts.tz_localize("UTC")
+            ev_est = ev_utc.tz_convert("Etc/GMT+4")
+            if ev_est.strftime("%Y-%m-%d") == day_str:
+                relevant_today.append((ev_utc, ev.get("title", "Red Folder")))
+        except Exception:
+            continue
+
+    if len(relevant_today) >= 2:
+        titles = ", ".join(t for _, t in relevant_today[:3])
+        return "FULL_DAY_SKIP", 1.0, 0.0, f"Clustered Red-Folder Day ({titles})"
+
+    for ev_utc, title in relevant_today:
+        diff_mins = (ts_utc - ev_utc).total_seconds() / 60.0
+        if -90.0 <= diff_mins <= 20.0:
+            return "HARD_SKIP", 1.0, 0.0, f"Red-Folder Spike Blackout: {title} ({int(diff_mins):+}m)"
+        if 20.0 < diff_mins <= 180.0:
+            return (
+                "CONDITIONAL_PROCEED",
+                0.82,
+                0.50,
+                f"Post-News Expansion ({title} +{int(diff_mins)}m | P_cal >= 82% & 0.50R cap)",
+            )
+
+    return "NORMAL", 0.72, 1.25, ""
 
 
 def check_circuit_breakers(
     paper_df: pd.DataFrame, ts_est: pd.Timestamp, symbol: str, direction: str, session_win: str
 ) -> Tuple[bool, str]:
-    """
-    Enforce three hard risk guardrails:
-    1) 45-minute same-direction cooldown after an SL_HIT (stops ladder-shorting breakouts)
-    2) Max 2 consecutive losses in the same session window
-    3) Max 3 total losses in a trading day
-    """
+    """Enforce 45-min post-SL cooldown, 2-session loss cap, and 3-daily loss cap."""
     if paper_df.empty:
         return False, ""
 
@@ -150,17 +202,14 @@ def check_circuit_breakers(
     day_str = ts_est.strftime("%Y-%m-%d")
     exit_est_str = closed["exit_dt"].dt.tz_convert("Etc/GMT+4").dt.strftime("%Y-%m-%d")
 
-    # 1. Daily loss cap (3 losses per day)
     today_losses = closed[(exit_est_str == day_str) & (closed["status"] == "SL_HIT")]
     if len(today_losses) >= 3:
         return True, f"Daily circuit breaker active ({len(today_losses)} SL hits today)"
 
-    # 2. Session consecutive-loss cap (2 losses in current session)
     sess_losses = today_losses[today_losses["session_window"] == session_win]
     if len(sess_losses) >= 2:
         return True, f"Session circuit breaker active ({len(sess_losses)} losses in {session_win})"
 
-    # 3. 45-minute same-direction post-SL cooldown
     same_dir_sl = closed[
         (closed["symbol"] == symbol)
         & (closed["direction"] == direction)
@@ -209,7 +258,7 @@ def summarize_liquidity_map(lmap: dict) -> tuple[str, str]:
     )
 
 
-def dispatch_liquidity_maps(model: AdaptiveCascadeModel, aligned: pd.DataFrame, symbol: str):
+def dispatch_liquidity_maps(model: AdaptiveCascadeModel, aligned: pd.DataFrame, symbol: str, red_events: List[Dict]):
     latest_ts = aligned.index[-1]
     session_win = get_session_window(latest_ts)
     session_key = f"{latest_ts.strftime('%Y-%m-%d')}_{session_win}"
@@ -237,6 +286,8 @@ def dispatch_liquidity_maps(model: AdaptiveCascadeModel, aligned: pd.DataFrame, 
     if not session_wm.exists() or session_wm.read_text().strip() != session_key:
         lmap = model.generate_liquidity_map(aligned)
         regime_label, watch_for = summarize_liquidity_map(lmap)
+        news_mode, _, _, news_note = evaluate_news_regime(latest_ts, symbol, red_events)
+        news_banner = f"\n• <b>News Filter:</b> {html.escape(news_note)}" if news_note else ""
         msg_s = (
             f"<b>🗺️ {html.escape(symbol)} PRE-SESSION LIQUIDITY MAP [{html.escape(session_win)}]</b>\n"
             f"Time (EST): <code>{html.escape(str(lmap['timestamp_est']))}</code> | Spot: <b>{lmap['current_price']}</b>\n"
@@ -245,7 +296,7 @@ def dispatch_liquidity_maps(model: AdaptiveCascadeModel, aligned: pd.DataFrame, 
             f"• London H / L: <code>{lmap['london_high']}</code> / <code>{lmap['london_low']}</code>\n"
             f"• NY H / L: <code>{lmap['ny_high']}</code> / <code>{lmap['ny_low']}</code>\n"
             f"• Programs (1D/4H/1H/15m): <code>{lmap['d1_program']}</code> | <code>{lmap['h4_program']}</code> | <code>{lmap['h1_program']}</code> | <code>{lmap['m15_program']}</code>\n"
-            f"• H1 Bull / Bear FVG: <code>{lmap['h1_bull_fvg']}</code> | <code>{lmap['h1_bear_fvg']}</code>\n\n"
+            f"• H1 Bull / Bear FVG: <code>{lmap['h1_bull_fvg']}</code> | <code>{lmap['h1_bear_fvg']}</code>{news_banner}\n\n"
             f"<b>📊 Regime Assessment:</b> <b>{html.escape(regime_label)}</b>\n"
             f"<b>👀 Signals to Watch For:</b>\n"
             f"• {html.escape(watch_for)}"
@@ -305,7 +356,7 @@ def send_periodic_reviews(paper_df: pd.DataFrame, latest_ts: pd.Timestamp):
             daily_wm.write_text(day_key)
 
 
-def process_symbol(symbol: str, paper_df: pd.DataFrame) -> tuple[pd.DataFrame, pd.Timestamp]:
+def process_symbol(symbol: str, paper_df: pd.DataFrame, red_events: List[Dict]) -> tuple[pd.DataFrame, pd.Timestamp]:
     spec = PAIR_SPECS.get(symbol, PAIR_SPECS["EURUSD"])
     pip_size = spec["pip_size"]
     spread = spec["default_spread_pips"] * pip_size
@@ -316,7 +367,7 @@ def process_symbol(symbol: str, paper_df: pd.DataFrame) -> tuple[pd.DataFrame, p
     model = AdaptiveCascadeModel(symbol=symbol, min_rr=1.5, min_confidence=0.72)
     aligned = model.prepare(df_m1)
 
-    dispatch_liquidity_maps(model, aligned, symbol)
+    dispatch_liquidity_maps(model, aligned, symbol, red_events)
 
     wm_file = STATE_DIR / f"last_bar_{symbol}.txt"
     if wm_file.exists() and wm_file.read_text().strip():
@@ -328,7 +379,7 @@ def process_symbol(symbol: str, paper_df: pd.DataFrame) -> tuple[pd.DataFrame, p
     for ts, row in new_bars.iterrows():
         hi, lo = float(row["high"]), float(row["low"])
 
-        # 1. Manage Open Trades with 3-Tier Partials (40% TP1 + BE, 40% TP2, 20% TP3)
+        # 1. Manage Open Trades (40% TP1 + BE, 40% TP2, 20% TP3)
         open_mask = (paper_df["status"] == "OPEN") & (paper_df["symbol"] == symbol)
         for idx in paper_df[open_mask].index:
             direction = paper_df.loc[idx, "direction"]
@@ -346,7 +397,6 @@ def process_symbol(symbol: str, paper_df: pd.DataFrame) -> tuple[pd.DataFrame, p
             trade_risk_usd = base_risk_usd * risk_mult
             orig_sl_dist = abs(entry_px - orig_sl)
 
-            # Worst-case intra-bar check: check SL before TP
             sl_triggered = (lo <= active_sl) if direction == "BUY" else (hi + spread >= active_sl)
             if sl_triggered:
                 close_px = active_sl
@@ -367,7 +417,6 @@ def process_symbol(symbol: str, paper_df: pd.DataFrame) -> tuple[pd.DataFrame, p
                 )
                 continue
 
-            # Check TP1 (1.0R): Close 40% + Lock Break-Even Stop
             if not tp1_hit and ((direction == "BUY" and hi >= tp1) or (direction == "SELL" and lo + spread <= tp1)):
                 part_pnl = round(trade_risk_usd * 0.40 * 1.0, 2)
                 realized += part_pnl
@@ -382,7 +431,6 @@ def process_symbol(symbol: str, paper_df: pd.DataFrame) -> tuple[pd.DataFrame, p
                     f"• 60% Runner active toward TP2 (<code>{tp2}</code>) &amp; TP3 (<code>{tp3}</code>)"
                 )
 
-            # Check TP2 (ERL Target): Close 40%
             if not tp2_hit and ((direction == "BUY" and hi >= tp2) or (direction == "SELL" and lo + spread <= tp2)):
                 rr2 = abs(tp2 - entry_px) / orig_sl_dist
                 part_pnl = round(trade_risk_usd * 0.40 * rr2, 2)
@@ -395,7 +443,6 @@ def process_symbol(symbol: str, paper_df: pd.DataFrame) -> tuple[pd.DataFrame, p
                     f"• 20% Final Runner trailing toward TP3 (<code>{tp3}</code>)"
                 )
 
-            # Check TP3 (Macro Runner): Close remaining 20%
             if (direction == "BUY" and hi >= tp3) or (direction == "SELL" and lo + spread <= tp3):
                 rr3 = abs(tp3 - entry_px) / orig_sl_dist
                 part_pnl = round(trade_risk_usd * rem_w * rr3, 2)
@@ -410,12 +457,15 @@ def process_symbol(symbol: str, paper_df: pd.DataFrame) -> tuple[pd.DataFrame, p
                     f"• Total Trade Profit: <b>+${total_pnl}</b> ({round(pips, 1):+} pips)"
                 )
 
-        # 2. Evaluate New Signals with News Blackout, Correlation Guard & Circuit Breakers
-        blackout, _ = is_news_blackout(ts)
-        if blackout:
+        # 2. Evaluate Forex Factory Red-Folder Regime & New Signals
+        news_mode, min_pcal_req, risk_cap, news_reason = evaluate_news_regime(ts, symbol, red_events)
+        if news_mode in ("FULL_DAY_SKIP", "HARD_SKIP"):
             continue
 
         for sig in model.evaluate_bar_all(ts, row):
+            if sig.confidence_prob < min_pcal_req:
+                continue
+
             dup = paper_df[
                 (paper_df["status"] == "OPEN")
                 & (paper_df["symbol"] == symbol)
@@ -425,7 +475,6 @@ def process_symbol(symbol: str, paper_df: pd.DataFrame) -> tuple[pd.DataFrame, p
             if not dup.empty:
                 continue
 
-            # Prevent simultaneous same-direction USD exposure across EURUSD & GBPUSD
             usd_pair_dup = paper_df[
                 (paper_df["status"] == "OPEN")
                 & (paper_df["symbol"].isin(["EURUSD", "GBPUSD"]))
@@ -438,16 +487,17 @@ def process_symbol(symbol: str, paper_df: pd.DataFrame) -> tuple[pd.DataFrame, p
             if tripped:
                 continue
 
+            eff_mult = min(sig.risk_multiplier, risk_cap)
             fill_px = round(sig.entry_price + spread, dec) if sig.direction == "BUY" else sig.entry_price
             risk_dist = abs(fill_px - sig.stop_loss)
             sl_pips = round(risk_dist / pip_size, 1)
             tp2_pips = round(abs(sig.tp2_erl - fill_px) / pip_size, 1)
             sig_id = len(paper_df) + 1
-            risk_dollars = round(base_risk_usd * sig.risk_multiplier, 0)
+            risk_dollars = round(base_risk_usd * eff_mult, 0)
 
             new_row = {
                 "signal_id": sig_id, "symbol": symbol, "confidence_prob": sig.confidence_prob,
-                "risk_multiplier": sig.risk_multiplier, "trade_type": sig.trade_type,
+                "risk_multiplier": eff_mult, "trade_type": sig.trade_type,
                 "cascade": sig.cascade, "cycle_leg": sig.cycle_leg, "entry_model": sig.entry_model,
                 "session_window": sig.session_window, "direction": sig.direction,
                 "entry_time_est": str(ts), "entry_price": fill_px, "stop_loss": sig.stop_loss,
@@ -459,17 +509,18 @@ def process_symbol(symbol: str, paper_df: pd.DataFrame) -> tuple[pd.DataFrame, p
             }
             paper_df = pd.concat([paper_df, pd.DataFrame([new_row])], ignore_index=True)
 
+            news_tag = f"\n• <b>News Mode:</b> {html.escape(news_reason)}" if news_mode == "CONDITIONAL_PROCEED" else ""
             val_checklist = (
                 f"1) Confirm candle body closes {'above' if sig.direction == 'BUY' else 'below'} {sig.cascade.split('-')[2]} structure; "
                 f"2) Verify spread &lt; {round(spec['default_spread_pips'] * 1.5, 1)} pips; "
                 f"3) Setup invalidates if price closes {'below' if sig.direction == 'BUY' else 'above'} <code>{sig.stop_loss}</code>."
             )
             send_telegram(
-                f"🚨 <b>{symbol} SIGNAL #{sig_id} — [CONFIDENCE {sig.confidence_prob:.1%} | {sig.risk_multiplier}R]</b>\n"
+                f"🚨 <b>{symbol} SIGNAL #{sig_id} — [CONFIDENCE {sig.confidence_prob:.1%} | {eff_mult}R]</b>\n"
                 f"• Style: <b>{sig.trade_type}</b> ({sig.cascade}) | Session: <b>{sig.session_window}</b>\n"
                 f"• Direction: <b>{sig.direction}</b> @ <code>{fill_px}</code> (Risk: ${risk_dollars:.0f})\n"
-                f"• Stop Loss: <code>{sig.stop_loss}</code> ({sl_pips} pips — Structural Floor)\n"
-                f"• Partials: <b>TP1 (40% + BE):</b> <code>{sig.tp1_1r}</code> | <b>TP2 (40%):</b> <code>{sig.tp2_erl}</code> ({tp2_pips}p / <b>{sig.risk_reward}R</b>) | <b>TP3 (20%):</b> <code>{sig.tp3_macro}</code>\n\n"
+                f"• Stop Loss: <code>{sig.stop_loss}</code> ({sl_pips} pips — Structural Band)\n"
+                f"• Partials: <b>TP1 (40% + BE):</b> <code>{sig.tp1_1r}</code> | <b>TP2 (40%):</b> <code>{sig.tp2_erl}</code> ({tp2_pips}p / <b>{sig.risk_reward}R</b>) | <b>TP3 (20%):</b> <code>{sig.tp3_macro}</code>{news_tag}\n\n"
                 f"<b>🧠 Thought Process:</b>\n{html.escape(sig.thought_process)}\n\n"
                 f"<b>✅ Validation Checklist:</b>\n{val_checklist}"
             )
@@ -482,12 +533,13 @@ def process_symbol(symbol: str, paper_df: pd.DataFrame) -> tuple[pd.DataFrame, p
 def run_cycle():
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     paper_df = load_paper_ledger()
+    red_events = sync_ff_red_folders()
     symbols = [s.strip().upper().replace("_", "") for s in os.environ.get("WATCH_SYMBOLS", "EURUSD").split(",") if s.strip()]
 
     latest_ts = pd.Timestamp.now(tz="Etc/GMT+4")
     for sym in symbols:
         try:
-            paper_df, latest_ts = process_symbol(sym, paper_df)
+            paper_df, latest_ts = process_symbol(sym, paper_df, red_events)
         except Exception as exc:
             print(f"[{sym} ERROR] {exc}")
 
