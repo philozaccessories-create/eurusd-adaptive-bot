@@ -482,11 +482,27 @@ def process_symbol(symbol: str, paper_df: pd.DataFrame, red_events: List[Dict]) 
             if not dup.empty:
                 continue
 
-            usd_pair_dup = paper_df[
-                (paper_df["status"] == "OPEN")
-                & (paper_df["symbol"].isin(["EURUSD", "GBPUSD"]))
-                & (paper_df["direction"] == sig.direction)
-            ]
+            usd_quote = {"EURUSD", "GBPUSD", "AUDUSD", "NZDUSD"}
+            usd_base = {"USDCAD", "USDCHF"}
+            sig_usd_side = (
+                ("SHORT_USD" if sig.direction == "BUY" else "LONG_USD")
+                if symbol in usd_quote
+                else ("LONG_USD" if sig.direction == "BUY" else "SHORT_USD")
+                if symbol in usd_base
+                else None
+            )
+            open_df = paper_df[paper_df["status"] == "OPEN"]
+            if sig_usd_side and not open_df.empty:
+                def _row_usd_side(r):
+                    s, d = r.get("symbol", ""), r.get("direction", "")
+                    if s in usd_quote:
+                        return "SHORT_USD" if d == "BUY" else "LONG_USD"
+                    if s in usd_base:
+                        return "LONG_USD" if d == "BUY" else "SHORT_USD"
+                    return None
+                usd_pair_dup = open_df[open_df.apply(_row_usd_side, axis=1) == sig_usd_side]
+            else:
+                usd_pair_dup = open_df.iloc[0:0]
             if not usd_pair_dup.empty:
                 continue
 
@@ -541,7 +557,7 @@ def run_cycle():
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     paper_df = load_paper_ledger()
     red_events = sync_ff_red_folders()
-    symbols = [s.strip().upper().replace("_", "") for s in os.environ.get("WATCH_SYMBOLS", "EURUSD").split(",") if s.strip()]
+    symbols = [s.strip().upper().replace("_", "") for s in os.environ.get("WATCH_SYMBOLS", "EURUSD,AUDUSD,NZDUSD,GBPUSD,USDCAD,USDCHF,EURGBP").split(",") if s.strip()]
 
     latest_ts = pd.Timestamp.now(tz="Etc/GMT+4")
     for sym in symbols:

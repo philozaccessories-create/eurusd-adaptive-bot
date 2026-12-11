@@ -388,6 +388,8 @@ class AdaptiveCascadeModel:
             outer_candidates = [px for px, _ in valid[1:] if px <= tp2 - min_tp3_gap]
             tp3 = outer_candidates[-1] if outer_candidates else min(tp2 - min_tp3_gap, entry - 2.5 * risk_dist)
 
+        if not risk_dist or risk_dist <= 0:
+            return None
         rr = round(abs(tp2 - entry) / risk_dist, 2)
         return (
             round(tp1, self.decimals),
