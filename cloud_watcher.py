@@ -39,6 +39,34 @@ STRING_COLS = [
 ]
 
 
+SMT_PARTNER_MAP = {
+    "EURUSD": ("GBPUSD", False),
+    "GBPUSD": ("EURUSD", False),
+    "AUDUSD": ("NZDUSD", False),
+    "NZDUSD": ("AUDUSD", False),
+    "USDCHF": ("EURUSD", True),
+    "USDCAD": ("EURUSD", True),
+}
+QUARANTINED_SYMBOLS = {"USDJPY"}
+
+
+def load_smt_partner_for_watcher(symbol: str, fetch_fn):
+    sym = symbol.upper()
+    if sym in QUARANTINED_SYMBOLS:
+        return None, False
+    spec = SMT_PARTNER_MAP.get(sym)
+    if not spec:
+        return None, False
+    partner_sym, inverse_smt = spec
+    try:
+        partner_df = fetch_fn(partner_sym)
+        if partner_df is None or len(partner_df) < 200:
+            return None, inverse_smt
+        return partner_df, inverse_smt
+    except Exception:
+        return None, inverse_smt
+
+
 def get_tg_creds():
     token = os.environ.get("TG_BOT_TOKEN", "").strip()
     chat_id = os.environ.get("TG_CHAT_ID", "").strip()
@@ -372,7 +400,8 @@ def process_symbol(symbol: str, paper_df: pd.DataFrame, red_events: List[Dict]) 
         enable_scalp=False,
         allow_offhours=False,
     )
-    aligned = model.prepare(df_m1)
+    partner_df, inverse_smt = load_smt_partner_for_watcher(symbol, fetch_cloud_m1)
+    aligned = model.prepare(df_m1, partner_df=partner_df, inverse_smt=inverse_smt)
 
     dispatch_liquidity_maps(model, aligned, symbol, red_events)
 
