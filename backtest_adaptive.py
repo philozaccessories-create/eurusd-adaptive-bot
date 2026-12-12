@@ -22,8 +22,13 @@ from adaptive_cascade_model import AdaptiveCascadeModel, PAIR_SPECS
 
 
 def load_m1_dataset(symbol: str = "EURUSD") -> tuple[pd.DataFrame, str]:
-    for pattern in ["*EURUSD*M1*.parquet", "*m1*.parquet", "*m1_bars*.csv", "*.parquet"]:
-        matches = list(BOT_DIR.glob(pattern)) + list(BOT_DIR.parent.glob(pattern))
+    sym = symbol.upper()
+    patterns = [f"*{sym}*M1*.parquet", f"*{sym}*.parquet"]
+    if sym == "EURUSD":
+        patterns += ["*EURUSD*M1*.parquet", "*m1*.parquet"]
+    patterns += ["*m1_bars*.csv", "*.parquet"]
+    for pattern in patterns:
+        matches = list((BOT_DIR / "data").glob(pattern)) + list(BOT_DIR.glob(pattern)) + list(BOT_DIR.parent.glob(pattern))
         if matches:
             f = matches[0]
             df = pd.read_parquet(f) if f.suffix == ".parquet" else pd.read_csv(f)

@@ -48,6 +48,17 @@ PAIR_SPECS: Dict[str, Dict[str, float]] = {
         "swing_max_sl_pips": 80.0,
         "sl_buffer_pips": 2.0,
     },
+    "USDJPY": {
+        "pip_size": 0.01,
+        "default_spread_pips": 1.0,
+        "scalp_min_sl_pips": 6.0,
+        "scalp_max_sl_pips": 14.0,
+        "intraday_min_sl_pips": 10.0,
+        "intraday_max_sl_pips": 28.0,
+        "swing_min_sl_pips": 18.0,
+        "swing_max_sl_pips": 50.0,
+        "sl_buffer_pips": 1.2,
+    },
 }
 
 
@@ -99,7 +110,7 @@ class AdaptiveCascadeModel:
     ):
         self.symbol = symbol.upper().replace("_", "").replace("/", "")
         self.spec = PAIR_SPECS.get(self.symbol, PAIR_SPECS["EURUSD"])
-        self.decimals = 2 if self.symbol == "XAUUSD" else 5
+        self.decimals = 2 if self.symbol in {"XAUUSD", "USDJPY"} or self.symbol.upper().endswith("JPY") else 5
         self.min_rr = min_rr
         self.min_confidence = min_confidence
         self.enable_scalp = enable_scalp
@@ -209,7 +220,12 @@ class AdaptiveCascadeModel:
         out[f"{prefix}_disp_ratio"] = (cl - op).abs() / atr.replace(0, np.nan)
         return out
 
-    def prepare(self, df_m1: pd.DataFrame) -> pd.DataFrame:
+    def prepare(
+        self,
+        df_m1: pd.DataFrame,
+        partner_df: Optional[pd.DataFrame] = None,
+        inverse_smt: bool = False,
+    ) -> pd.DataFrame:
         """Align 1m bars with completed (.shift(1)) HTF state, pullback windows & session pools."""
         df = df_m1.copy().sort_index()
         if df.index.tz is None:
@@ -263,6 +279,60 @@ class AdaptiveCascadeModel:
             else:
                 aligned[f"{col_prefix}_high"] = aligned["pdh"]
                 aligned[f"{col_prefix}_low"] = aligned["pdl"]
+
+        if "asian_high" in aligned.columns and "asian_low" in aligned.columns:
+            prev_low = aligned["low"].shift(1)
+            prev_high = aligned["high"].shift(1)
+            bull_sweep = (
+                ((aligned["low"] < aligned["asian_low"]) | (prev_low < aligned["asian_low"]))
+                & (aligned["close"] > aligned["asian_low"])
+                & (aligned["close"] > aligned["open"])
+            )
+            bear_sweep = (
+                ((aligned["high"] > aligned["asian_high"]) | (prev_high > aligned["asian_high"]))
+                & (aligned["close"] < aligned["asian_high"])
+                & (aligned["close"] < aligned["open"])
+            )
+            aligned["po3_sweep_bull"] = bull_sweep.rolling(60, min_periods=1).max().fillna(False).astype(bool)
+            aligned["po3_sweep_bear"] = bear_sweep.rolling(60, min_periods=1).max().fillna(False).astype(bool)
+        else:
+            aligned["po3_sweep_bull"] = False
+            aligned["po3_sweep_bear"] = False
+
+        if partner_df is not None and not partner_df.empty:
+            p_df = partner_df.copy().sort_index()
+            if p_df.index.tz is None:
+                p_df.index = p_df.index.tz_localize("UTC")
+            p_est = p_df.tz_convert("Etc/GMT+4")[["high", "low", "close"]].reindex(aligned.index, method="ffill")
+
+            ret_a = aligned["close"].pct_change()
+            ret_b = p_est["close"].pct_change()
+            corr = ret_a.rolling(120, min_periods=30).corr(ret_b)
+
+            a_hi_2 = aligned["high"].rolling(15, min_periods=5).max()
+            a_hi_1 = aligned["high"].shift(15).rolling(30, min_periods=5).max()
+            b_hi_2 = p_est["high"].rolling(15, min_periods=5).max()
+            b_hi_1 = p_est["high"].shift(15).rolling(30, min_periods=5).max()
+
+            a_lo_2 = aligned["low"].rolling(15, min_periods=5).min()
+            a_lo_1 = aligned["low"].shift(15).rolling(30, min_periods=5).min()
+            b_lo_2 = p_est["low"].rolling(15, min_periods=5).min()
+            b_lo_1 = p_est["low"].shift(15).rolling(30, min_periods=5).min()
+
+            if not inverse_smt:
+                active = corr >= 0.40
+                smt_bear = active & (a_hi_2 > a_hi_1) & (b_hi_2 <= b_hi_1)
+                smt_bull = active & (a_lo_2 < a_lo_1) & (b_lo_2 >= b_lo_1)
+            else:
+                active = corr <= -0.40
+                smt_bear = active & (a_hi_2 > a_hi_1) & (b_lo_2 >= b_lo_1)
+                smt_bull = active & (a_lo_2 < a_lo_1) & (b_hi_2 <= b_hi_1)
+
+            aligned["smt_bull"] = smt_bull.rolling(30, min_periods=1).max().fillna(False).astype(bool)
+            aligned["smt_bear"] = smt_bear.rolling(30, min_periods=1).max().fillna(False).astype(bool)
+        else:
+            aligned["smt_bull"] = False
+            aligned["smt_bear"] = False
 
         return aligned
 
@@ -400,7 +470,16 @@ class AdaptiveCascadeModel:
         )
 
     def _calibrate_confidence(
-        self, row: pd.Series, direction: str, session_win: str, rr: float, htf_aligned: bool, ifvg_flip: bool, is_sweep: bool
+        self,
+        row: pd.Series,
+        direction: str,
+        session_win: str,
+        rr: float,
+        htf_aligned: bool,
+        ifvg_flip: bool,
+        is_sweep: bool,
+        po3_aligned: bool = False,
+        smt_aligned: bool = False,
     ) -> Tuple[float, float]:
         """Compute continuous win-probability P_cal and proportional risk multiplier."""
         prob = 0.64
@@ -426,6 +505,10 @@ class AdaptiveCascadeModel:
             prob += 0.03
         if is_sweep:
             prob += 0.03
+        if po3_aligned:
+            prob += 0.03
+        if smt_aligned:
+            prob += 0.02
 
         prob = round(float(np.clip(prob, 0.50, 0.92)), 3)
         if prob >= 0.85:
@@ -486,7 +569,15 @@ class AdaptiveCascadeModel:
             htf_aligned = macro_prog == p_prog
             ifvg_flip = "IFVG" in g_state or "IFVG" in str(row.get(f"{bridge_tf}_state", ""))
             is_sweep = "Sweep" in entry_model
-            prob, mult = self._calibrate_confidence(row, p_prog, session_win, rr, htf_aligned, ifvg_flip, is_sweep)
+            po3_aligned = (p_prog == "BUY" and bool(row.get("po3_sweep_bull", False))) or (
+                p_prog == "SELL" and bool(row.get("po3_sweep_bear", False))
+            )
+            smt_aligned = (p_prog == "BUY" and bool(row.get("smt_bull", False))) or (
+                p_prog == "SELL" and bool(row.get("smt_bear", False))
+            )
+            prob, mult = self._calibrate_confidence(
+                row, p_prog, session_win, rr, htf_aligned, ifvg_flip, is_sweep, po3_aligned, smt_aligned
+            )
 
             if prob < self.min_confidence:
                 continue
