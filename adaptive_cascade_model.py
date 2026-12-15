@@ -48,6 +48,12 @@ PAIR_SPECS: Dict[str, Dict[str, float]] = {
         "swing_max_sl_pips": 80.0,
         "sl_buffer_pips": 2.0,
     },
+    "GBPJPY": {
+        "pip": 0.01,
+        "pip_value_per_lot": 1000.0,
+        "min_sl_pips": 8.0,
+        "max_sl_pips": 45.0,
+    },
     "USDJPY": {
         "pip_size": 0.01,
         "default_spread_pips": 1.0,
@@ -110,7 +116,7 @@ class AdaptiveCascadeModel:
     ):
         self.symbol = symbol.upper().replace("_", "").replace("/", "")
         self.spec = PAIR_SPECS.get(self.symbol, PAIR_SPECS["EURUSD"])
-        self.decimals = 2 if self.symbol in {"XAUUSD", "USDJPY"} or self.symbol.upper().endswith("JPY") else 5
+        self.decimals = 2 if self.symbol in {"XAUUSD", "GBPJPY", "USDJPY"} or self.symbol.upper().endswith("JPY") else 5
         self.min_rr = min_rr
         self.min_confidence = min_confidence
         self.enable_scalp = enable_scalp
@@ -340,7 +346,7 @@ class AdaptiveCascadeModel:
         self, row: pd.Series, direction: str, check_tfs: Tuple[str, ...]
     ) -> Tuple[bool, str]:
         """Verify price retraced into an unmitigated FVG (IRL) or swept a protected swing."""
-        pip = self.spec["pip_size"]
+        pip = self.spec.get("pip_size", self.spec.get("pip", 0.01 if str(getattr(self, "symbol", "")).upper().endswith("JPY") else 0.0001))
         tol = 1.5 * pip
         rec_lo = float(row.get("recent_low_5", row["low"]))
         rec_hi = float(row.get("recent_high_5", row["high"]))
@@ -375,21 +381,21 @@ class AdaptiveCascadeModel:
         self, row: pd.Series, direction: str, entry: float, trade_type: str
     ) -> Optional[float]:
         """Anchor SL to execution-tier structure and enforce strict min/max pip caps."""
-        pip = self.spec["pip_size"]
-        buf = self.spec["sl_buffer_pips"] * pip
+        pip = self.spec.get("pip_size", self.spec.get("pip", 0.01 if str(getattr(self, "symbol", "")).upper().endswith("JPY") else 0.0001))
+        buf = self.spec.get("sl_buffer_pips", 5.0 if str(getattr(self, "symbol", "")).upper().endswith("JPY") else 3.0) * pip
 
         if trade_type == "SCALP":
             anchor_tf = "5min"
-            min_sl = self.spec["scalp_min_sl_pips"] * pip
-            max_sl = self.spec["scalp_max_sl_pips"] * pip
+            min_sl = self.spec.get("scalp_min_sl_pips", 10.0 if str(getattr(self, "symbol", "")).upper().endswith("JPY") else 6.0) * pip
+            max_sl = self.spec.get("scalp_max_sl_pips", 35.0 if str(getattr(self, "symbol", "")).upper().endswith("JPY") else 20.0) * pip
         elif trade_type == "INTRADAY":
             anchor_tf = "15min"
-            min_sl = self.spec["intraday_min_sl_pips"] * pip
-            max_sl = self.spec["intraday_max_sl_pips"] * pip
+            min_sl = self.spec.get("intraday_min_sl_pips", 18.0 if str(getattr(self, "symbol", "")).upper().endswith("JPY") else 10.0) * pip
+            max_sl = self.spec.get("intraday_max_sl_pips", 65.0 if str(getattr(self, "symbol", "")).upper().endswith("JPY") else 35.0) * pip
         else:
             anchor_tf = "1h"
-            min_sl = self.spec["swing_min_sl_pips"] * pip
-            max_sl = self.spec["swing_max_sl_pips"] * pip
+            min_sl = self.spec.get("swing_min_sl_pips", 30.0 if str(getattr(self, "symbol", "")).upper().endswith("JPY") else 18.0) * pip
+            max_sl = self.spec.get("swing_max_sl_pips", 120.0 if str(getattr(self, "symbol", "")).upper().endswith("JPY") else 70.0) * pip
 
         if direction == "BUY":
             struct_px = float(row.get(f"{anchor_tf}_prot_low", entry - min_sl))
@@ -660,3 +666,143 @@ class AdaptiveCascadeModel:
             "h1_bull_fvg": h1_bull,
             "h1_bear_fvg": h1_bear,
         }
+
+
+# --- Step 2: Broad London/NY Windows, Tier 1 / Tier 1b & MSS vs. BOS Helpers ---
+BROAD_SESSION_WINDOWS_UTC4 = {
+    "LONDON_BROAD": (2, 11),
+    "NY_BROAD": (7, 17),
+}
+
+
+def get_broad_sessions_utc4(ts: pd.Timestamp) -> list[str]:
+    """Return active broad London/NY session names (UTC-4) for a timestamp."""
+    t = pd.Timestamp(ts)
+    if t.tzinfo is None:
+        t = t.tz_localize("Etc/GMT+4")
+    else:
+        t = t.tz_convert("Etc/GMT+4")
+    minutes = t.hour * 60 + t.minute
+    active = []
+    for name, (start_h, end_h) in BROAD_SESSION_WINDOWS_UTC4.items():
+        if start_h * 60 <= minutes < end_h * 60:
+            active.append(name)
+    return active
+
+
+def classify_structure_mode(reason: str, direction: str = "") -> str:
+    """Distinguish MSS (reversal after sweep/displacement) from BOS (continuation)."""
+    r = (reason or "").upper()
+    if "MSS" in r or "SWEEP" in r or "REVERSAL" in r or "IFVG" in r:
+        return "MSS_REVERSAL"
+    if "BOS" in r or "CONTINUATION" in r:
+        return "BOS_CONTINUATION"
+    return "STRUCTURAL_TRIGGER"
+
+
+def evaluate_tiered_levels(
+    model: "AdaptiveCascadeModel",
+    aligned: pd.DataFrame,
+    ts: pd.Timestamp | None = None,
+) -> dict:
+    """Compute non-overlapping Tier 1 (proximity) and Tier 1b (touch/sweep) candidates.
+
+    Strictly signal/alert-only; does not execute trades.
+    """
+    if aligned is None or aligned.empty:
+        return {"ts": None, "sessions": [], "tier1": [], "tier1b": []}
+
+    bar_ts = pd.Timestamp(ts) if ts is not None else pd.Timestamp(aligned.index[-1])
+    if bar_ts in aligned.index:
+        row = aligned.loc[bar_ts]
+        if isinstance(row, pd.DataFrame):
+            row = row.iloc[-1]
+    else:
+        row = aligned.iloc[-1]
+        bar_ts = pd.Timestamp(aligned.index[-1])
+
+    pip = float(model.spec.get("pip", 0.01 if model.decimals == 2 else 0.0001))
+    prox_buffer = max(pip * (12.0 if model.decimals == 2 else 8.0), 1e-9)
+    sweep_buffer = max(pip * (3.0 if model.decimals == 2 else 2.0), 1e-9)
+
+    px = float(row.get("close", row.get("bid", 0.0)) or 0.0)
+    hi = float(row.get("high", px) or px)
+    lo = float(row.get("low", px) or px)
+    sessions = get_broad_sessions_utc4(bar_ts)
+
+    lmap = {}
+    try:
+        lmap = model.generate_liquidity_map(aligned) or {}
+    except Exception:
+        lmap = {}
+
+    candidate_levels = []
+    for key, label in [
+        ("pdh", "PDH"),
+        ("pdl", "PDL"),
+        ("pwh", "PWH"),
+        ("pwl", "PWL"),
+        ("asian_high", "ASIAN_HIGH"),
+        ("asian_low", "ASIAN_LOW"),
+        ("london_high", "LONDON_HIGH"),
+        ("london_low", "LONDON_LOW"),
+    ]:
+        val = lmap.get(key)
+        if val is not None:
+            try:
+                fval = float(val)
+                if fval > 0:
+                    candidate_levels.append((label, fval))
+            except (TypeError, ValueError):
+                pass
+
+    tier1 = []
+    tier1b = []
+    seen_keys = set()
+
+    for lvl_name, lvl_px in candidate_levels:
+        dist_pips = abs(px - lvl_px) / pip
+        swept_high = ("HIGH" in lvl_name or "PDH" in lvl_name or "PWH" in lvl_name) and hi >= (lvl_px - sweep_buffer)
+        swept_low = ("LOW" in lvl_name or "PDL" in lvl_name or "PWL" in lvl_name) and lo <= (lvl_px + sweep_buffer)
+        touched = abs(px - lvl_px) <= sweep_buffer or swept_high or swept_low
+
+        if touched:
+            side = "BEAR_SWEEP_MSS" if swept_high else ("BULL_SWEEP_MSS" if swept_low else "LEVEL_TOUCH")
+            key = f"T1B:{model.symbol}:{lvl_name}:{side}"
+            if key not in seen_keys:
+                seen_keys.add(key)
+                tier1b.append({
+                    "key": key,
+                    "tier": "TIER_1B",
+                    "symbol": model.symbol,
+                    "level": lvl_name,
+                    "level_price": round(lvl_px, model.decimals),
+                    "price": round(px, model.decimals),
+                    "dist_pips": round(dist_pips, 1),
+                    "structure_hint": "MSS_REVERSAL" if ("HIGH" in lvl_name or "LOW" in lvl_name or "PD" in lvl_name or "PW" in lvl_name) else "BOS_CONTINUATION",
+                    "sessions": sessions,
+                    "ts": str(bar_ts),
+                })
+        elif abs(px - lvl_px) <= prox_buffer:
+            key = f"T1:{model.symbol}:{lvl_name}:PROX"
+            if key not in seen_keys:
+                seen_keys.add(key)
+                tier1.append({
+                    "key": key,
+                    "tier": "TIER_1",
+                    "symbol": model.symbol,
+                    "level": lvl_name,
+                    "level_price": round(lvl_px, model.decimals),
+                    "price": round(px, model.decimals),
+                    "dist_pips": round(dist_pips, 1),
+                    "structure_hint": "MSS_REVERSAL" if ("HIGH" in lvl_name or "LOW" in lvl_name or "PD" in lvl_name or "PW" in lvl_name) else "BOS_CONTINUATION",
+                    "sessions": sessions,
+                    "ts": str(bar_ts),
+                })
+
+    return {
+        "ts": str(bar_ts),
+        "sessions": sessions,
+        "tier1": tier1,
+        "tier1b": tier1b,
+    }
