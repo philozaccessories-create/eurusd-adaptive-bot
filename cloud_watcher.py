@@ -316,6 +316,7 @@ def dispatch_liquidity_maps(model: AdaptiveCascadeModel, aligned: pd.DataFrame, 
             f"• <b>Bias:</b> {html.escape(str(wmap['weekly_bias']))}\n"
             f"• <b>Watch Plan:</b> {html.escape(str(wmap['watch_plan']))}"
         )
+        msg_w = _apply_live_tier1a_and_1b(symbol, aligned, lmap, msg_w, send_telegram)
         if send_telegram(msg_w):
             weekly_wm.write_text(week_key, encoding="utf-8")
 
@@ -337,6 +338,7 @@ def dispatch_liquidity_maps(model: AdaptiveCascadeModel, aligned: pd.DataFrame, 
             f"<b>👀 Signals to Watch For:</b>\n"
             f"• {html.escape(watch_for)}"
         )
+        msg_s = _apply_live_tier1a_and_1b(symbol, aligned, lmap, msg_s, send_telegram)
         if send_telegram(msg_s):
             session_wm.write_text(session_key, encoding="utf-8")
 
