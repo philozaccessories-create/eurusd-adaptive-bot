@@ -19,6 +19,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import time
 from typing import Dict, List, Tuple
 import urllib.request
 import numpy as np
@@ -105,12 +106,33 @@ def send_telegram(text: str) -> bool:
         return False
 
 
+_RUN_M1_CACHE: Dict[str, pd.DataFrame] = {}
+_LAST_TD_REQUEST_MONOTONIC: float = 0.0
+TD_MIN_INTERVAL_SEC: float = 8.5
+
+
+def _pace_twelvedata(min_interval: float = TD_MIN_INTERVAL_SEC) -> None:
+    global _LAST_TD_REQUEST_MONOTONIC
+    now = time.monotonic()
+    elapsed = now - _LAST_TD_REQUEST_MONOTONIC
+    if _LAST_TD_REQUEST_MONOTONIC > 0.0 and elapsed < min_interval:
+        sleep_for = min_interval - elapsed
+        print(f"[TD PACE] sleeping {sleep_for:.2f}s to respect per-minute rate limit")
+        time.sleep(sleep_for)
+    _LAST_TD_REQUEST_MONOTONIC = time.monotonic()
+
+
 def fetch_cloud_m1(symbol: str = "EURUSD") -> pd.DataFrame:
-    """Fetch M1 OHLC bars from Twelve Data API with Yahoo Finance fallback."""
+    """Fetch M1 OHLC bars from Twelve Data API (cached per run + paced) with Yahoo Finance fallback."""
     sym_clean = symbol.upper().replace("_", "").replace("/", "")
+    if sym_clean in _RUN_M1_CACHE:
+        print(f"[M1 CACHE HIT] {sym_clean}")
+        return _RUN_M1_CACHE[sym_clean].copy()
+
     td_key = os.environ.get("TWELVEDATA_API_KEY", "").strip()
 
     if td_key:
+        _pace_twelvedata()
         td_symbol = f"{sym_clean[:3]}/{sym_clean[3:]}"
         url = (
             f"https://api.twelvedata.com/time_series"
@@ -124,7 +146,9 @@ def fetch_cloud_m1(symbol: str = "EURUSD") -> pd.DataFrame:
             df = pd.DataFrame(values)
             df["timestamp"] = pd.to_datetime(df["datetime"], utc=True)
             df = df.set_index("timestamp")[["open", "high", "low", "close"]].astype(float)
-            return df[~df.index.duplicated(keep="last")].sort_index()
+            out = df[~df.index.duplicated(keep="last")].sort_index()
+            _RUN_M1_CACHE[sym_clean] = out.copy()
+            return out
         if raw.get("status") == "error":
             print(f"[TWELVEDATA WARN] {sym_clean}: {raw.get('message', 'unknown error')} — falling back to Yahoo")
 
@@ -140,7 +164,9 @@ def fetch_cloud_m1(symbol: str = "EURUSD") -> pd.DataFrame:
         {"open": q["open"], "high": q["high"], "low": q["low"], "close": q["close"]},
         index=ts,
     ).dropna()
-    return df[~df.index.duplicated(keep="last")].sort_index()
+    out = df[~df.index.duplicated(keep="last")].sort_index()
+    _RUN_M1_CACHE[sym_clean] = out.copy()
+    return out
 
 
 def sync_ff_red_folders() -> List[Dict]:
@@ -893,6 +919,7 @@ def process_symbol(symbol: str, paper_df: pd.DataFrame, red_events: List[Dict]) 
 
 
 def run_cycle():
+    _RUN_M1_CACHE.clear()
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     paper_df = load_paper_ledger()
     red_events = sync_ff_red_folders()
