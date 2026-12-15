@@ -299,15 +299,33 @@ def summarize_liquidity_map(lmap: dict) -> tuple[str, str]:
     )
 
 
+def get_general_session(ts: pd.Timestamp) -> tuple[str, str]:
+    """Map UTC-4 timestamp to general session windows (Asia 19:00-04:00, London 02:00-11:00, New_York 08:00-17:00, Quiet 17:00-19:00)."""
+    ts_est = ts.tz_convert("Etc/GMT+4") if ts.tzinfo is not None else ts
+    mins = ts_est.hour * 60 + ts_est.minute
+    day_str = ts_est.strftime("%Y-%m-%d")
+    if 480 <= mins < 1020:
+        return "New_York", day_str
+    if 120 <= mins < 480:
+        return "London", day_str
+    if mins >= 1140 or mins < 120:
+        return "Asia", day_str
+    return "Off_Session", day_str
+
+
 def dispatch_liquidity_maps(model: AdaptiveCascadeModel, aligned: pd.DataFrame, symbol: str, red_events: List[Dict]):
+    if aligned is None or aligned.empty:
+        print(f"[LIQ_MAP] {symbol}: skipped (aligned DataFrame empty)")
+        return
     latest_ts = aligned.index[-1]
-    session_win = get_session_window(latest_ts)
-    session_key = f"{latest_ts.strftime('%Y-%m-%d')}_{session_win}"
+    session_win, session_day = get_general_session(latest_ts)
+    session_key = f"{session_day}_{session_win}"
     iso = latest_ts.isocalendar()
     week_key = f"{int(iso.year)}-W{int(iso.week):02d}"
 
     weekly_wm = STATE_DIR / f"last_weekly_map_{symbol}.txt"
     session_wm = STATE_DIR / f"last_session_map_{symbol}.txt"
+    lmap = None
 
     if not weekly_wm.exists() or weekly_wm.read_text(encoding="utf-8").strip() != week_key:
         wmap = model.generate_weekly_analysis(aligned)
@@ -321,17 +339,28 @@ def dispatch_liquidity_maps(model: AdaptiveCascadeModel, aligned: pd.DataFrame, 
             f"• <b>Bias:</b> {html.escape(str(wmap['weekly_bias']))}\n"
             f"• <b>Watch Plan:</b> {html.escape(str(wmap['watch_plan']))}"
         )
-        msg_w = _apply_live_tier1a_and_1b(symbol, aligned, lmap, msg_w, send_telegram)
+        try:
+            msg_w = _apply_live_tier1a_and_1b(symbol, aligned, lmap, msg_w, send_telegram)
+        except Exception as exc:
+            print(f"[LIQ_MAP WARN] {symbol} weekly Tier1A/1B hook failed: {exc}")
         if send_telegram(msg_w):
             weekly_wm.write_text(week_key, encoding="utf-8")
+            print(f"[LIQ_MAP] {symbol} weekly map SENT ({week_key})")
+        else:
+            print(f"[LIQ_MAP FAIL] {symbol} weekly map Telegram send failed ({week_key})")
 
-    if not session_wm.exists() or session_wm.read_text(encoding="utf-8").strip() != session_key:
+    if session_win == "Off_Session":
+        print(f"[LIQ_MAP QUIET] {symbol} sitting out post-NY liquidity map ({session_key}, bar={latest_ts})")
+        return
+
+    prev_session = session_wm.read_text(encoding="utf-8").strip() if session_wm.exists() else ""
+    if prev_session != session_key:
         lmap = model.generate_liquidity_map(aligned)
         regime_label, watch_for = summarize_liquidity_map(lmap)
         news_mode, _, _, news_note = evaluate_news_regime(latest_ts, symbol, red_events)
         news_banner = f"\n• <b>News Filter:</b> {html.escape(news_note)}" if news_note else ""
         msg_s = (
-            f"<b>🗺️ {html.escape(symbol)} PRE-SESSION LIQUIDITY MAP [{html.escape(session_win)}]</b>\n"
+            f"<b>🗺️ {html.escape(symbol)} SESSION LIQUIDITY MAP [{html.escape(session_win)}]</b>\n"
             f"Time (EST): <code>{html.escape(str(lmap['timestamp_est']))}</code> | Spot: <b>{lmap['current_price']}</b>\n"
             f"• PDH / PDL: <code>{lmap['pdh']}</code> / <code>{lmap['pdl']}</code>\n"
             f"• Asian H / L: <code>{lmap['asian_high']}</code> / <code>{lmap['asian_low']}</code>\n"
@@ -343,10 +372,17 @@ def dispatch_liquidity_maps(model: AdaptiveCascadeModel, aligned: pd.DataFrame, 
             f"<b>👀 Signals to Watch For:</b>\n"
             f"• {html.escape(watch_for)}"
         )
-        msg_s = _apply_live_tier1a_and_1b(symbol, aligned, lmap, msg_s, send_telegram)
+        try:
+            msg_s = _apply_live_tier1a_and_1b(symbol, aligned, lmap, msg_s, send_telegram)
+        except Exception as exc:
+            print(f"[LIQ_MAP WARN] {symbol} session Tier1A/1B hook failed: {exc}")
         if send_telegram(msg_s):
             session_wm.write_text(session_key, encoding="utf-8")
-
+            print(f"[LIQ_MAP] {symbol} session map SENT ({session_key}, bar={latest_ts})")
+        else:
+            print(f"[LIQ_MAP FAIL] {symbol} session map Telegram send failed ({session_key}, bar={latest_ts})")
+    else:
+        print(f"[LIQ_MAP SKIP] {symbol} already sent {session_key} (bar={latest_ts})")
 
 def load_paper_ledger() -> pd.DataFrame:
     cols = [
@@ -672,7 +708,7 @@ def process_symbol(symbol: str, paper_df: pd.DataFrame, red_events: List[Dict]) 
         min_rr=1.5,
         min_confidence=0.82,
         enable_scalp=False,
-        allow_offhours=False,
+        allow_offhours=True,
     )
     partner_df, inverse_smt = load_smt_partner_for_watcher(symbol, fetch_cloud_m1)
     aligned = model.prepare(df_m1, partner_df=partner_df, inverse_smt=inverse_smt)
