@@ -27,6 +27,13 @@ import pandas as pd
 BOT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(BOT_DIR))
 from adaptive_cascade_model import AdaptiveCascadeModel, PAIR_SPECS, get_session_window
+from session_and_alert_v1 import (
+    active_broad_sessions_utc4,
+    score_setup_with_killzone_priority,
+    embed_tier_1a_in_liquidity_map,
+    build_tier_1b_tap_alert,
+    format_rejection_summary,
+)
 
 CONFIG_JSON = BOT_DIR / "telegram_config.json"
 STATE_DIR = BOT_DIR / "cloud_state"
@@ -384,6 +391,65 @@ def send_periodic_reviews(paper_df: pd.DataFrame, latest_ts: pd.Timestamp):
         if send_telegram(msg_d):
             daily_wm.write_text(day_key, encoding="utf-8")
 
+
+
+def append_tier_1a_to_liquidity_map(
+    liquidity_map_text: str,
+    symbol: str,
+    cascade: str,
+    direction: str,
+    poi_type: str,
+    poi_zone: str,
+    pips_away: float,
+    anti_chase_ok: bool,
+    ts_utc,
+) -> str:
+    """ALERT_MAP_V1.A: Append Tier 1A POI approach details inside existing liquidity map."""
+    sessions = active_broad_sessions_utc4(ts_utc)
+    sess_label = ",".join(sessions) if sessions else "OFF_SESSION"
+    return embed_tier_1a_in_liquidity_map(
+        liquidity_map_text=liquidity_map_text,
+        symbol=symbol,
+        cascade=cascade,
+        direction=direction,
+        poi_type=poi_type,
+        poi_zone=poi_zone,
+        pips_away=pips_away,
+        anti_chase_ok=anti_chase_ok,
+        session_label=sess_label,
+        ts=ts_utc,
+    )
+
+
+def maybe_dispatch_tier_1b_tap_alert(
+    symbol: str,
+    cascade: str,
+    structure_tag: str,
+    grade: str,
+    poi_type: str,
+    poi_zone: str,
+    tap_price,
+    remaining_requirements,
+    invalidation_level: str,
+    ts_utc,
+    send_fn,
+) -> bool:
+    """ALERT_MAP_V1.B: Send new Tier 1B POI-tap checklist alert when POI is tapped (Tier 2 untouched)."""
+    msg = build_tier_1b_tap_alert(
+        symbol=symbol,
+        cascade=cascade,
+        structure_tag=structure_tag,
+        grade=grade,
+        poi_type=poi_type,
+        poi_zone=poi_zone,
+        tap_price=tap_price,
+        remaining_requirements=remaining_requirements,
+        invalidation_level=invalidation_level,
+        ts=ts_utc,
+    )
+    if not msg:
+        return False
+    return bool(send_fn(msg))
 
 def process_symbol(symbol: str, paper_df: pd.DataFrame, red_events: List[Dict]) -> tuple[pd.DataFrame, pd.Timestamp]:
     spec = PAIR_SPECS.get(symbol, PAIR_SPECS["EURUSD"])
