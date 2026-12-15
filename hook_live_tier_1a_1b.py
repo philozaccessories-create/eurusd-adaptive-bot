@@ -1,17 +1,17 @@
-"""Hook append_tier_1a_to_liquidity_map and maybe_dispatch_tier_1b_tap_alert into cloud_watcher.py."""
+"""Hook 10-20 pip Tier 1A liquidity map embed and confidence-gated Tier 1B POI tap alerts into cloud_watcher.py."""
 from __future__ import annotations
 
 import ast
 import json
-import re
 from pathlib import Path
 
 watcher_path = Path("cloud_watcher.py")
 src = watcher_path.read_text(encoding="utf-8")
 
-live_hook_block = '''
-TIER1_V1_STATE_FILE = STATE_DIR / "tiered_alerts_v1_state.json"
-TIER1A_APPROACH_PIPS = 45.0
+live_hook_block = '''TIER1_V1_STATE_FILE = STATE_DIR / "tiered_alerts_v1_state.json"
+TIER1A_MIN_APPROACH_PIPS = TIER1A_MIN_PIPS
+TIER1A_MAX_APPROACH_PIPS = TIER1A_MAX_PIPS
+TIER1B_MIN_CONFIDENCE = DEFAULT_MIN_TAP_CONFIDENCE
 
 
 def _load_tier1_v1_state() -> set[str]:
@@ -46,7 +46,7 @@ def _pip_size_for_symbol(symbol: str) -> float:
 
 
 def _extract_poi_candidates(lmap: object, current_px: float, pip_size: float) -> list[dict]:
-    """Extract normalized POI candidates from generate_liquidity_map output if structured."""
+    """Extract normalized POI candidates with numerical confidence (no letter grades)."""
     candidates: list[dict] = []
     if not isinstance(lmap, dict) or pip_size <= 0:
         return candidates
@@ -57,12 +57,26 @@ def _extract_poi_candidates(lmap: object, current_px: float, pip_size: float) ->
         if isinstance(val, list):
             raw_items.extend(val)
 
+    fallback_conf = normalize_confidence(
+        lmap.get("confidence", lmap.get("confidence_prob", lmap.get("p_cal", 0.65))),
+        default=0.65,
+    )
+
     for item in raw_items:
         if not isinstance(item, dict):
             continue
         poi_type = str(item.get("type") or item.get("poi_type") or item.get("kind") or "POI").upper()
-        direction = str(item.get("direction") or item.get("side") or ("SELL" if "SUPPLY" in poi_type or "BEAR" in poi_type else "BUY")).upper()
-        grade = str(item.get("grade") or item.get("quality") or "B").upper()
+        direction = str(
+            item.get("direction")
+            or item.get("side")
+            or ("SELL" if "SUPPLY" in poi_type or "BEAR" in poi_type else "BUY")
+        ).upper()
+        raw_item_conf = item.get(
+            "confidence",
+            item.get("confidence_prob", item.get("p_cal", item.get("score", fallback_conf))),
+        )
+        conf = normalize_confidence(raw_item_conf, default=fallback_conf)
+
         low_px = item.get("low") if item.get("low") is not None else item.get("min")
         high_px = item.get("high") if item.get("high") is not None else item.get("max")
         mid_px = item.get("price") if item.get("price") is not None else item.get("level")
@@ -91,7 +105,7 @@ def _extract_poi_candidates(lmap: object, current_px: float, pip_size: float) ->
         candidates.append({
             "poi_type": poi_type,
             "direction": direction,
-            "grade": grade,
+            "confidence": conf,
             "zone": zone_str,
             "pips_dist": float(pips_dist),
         })
@@ -107,15 +121,12 @@ def _apply_live_tier1a_and_1b(
     base_map_msg: str,
     send_fn,
 ) -> str:
-    """Embed Tier 1A inside liquidity map text and emit Tier 1B tap alert if inside a valid POI."""
+    """Embed Tier 1A (10-20 pips) in liquidity map and emit confidence-gated Tier 1B tap alert."""
     if aligned is None or aligned.empty:
         return base_map_msg
 
     latest_ts = aligned.index[-1]
-    if hasattr(latest_ts, "to_pydatetime"):
-        ts_py = latest_ts.to_pydatetime()
-    else:
-        ts_py = latest_ts
+    ts_py = latest_ts.to_pydatetime() if hasattr(latest_ts, "to_pydatetime") else latest_ts
 
     close_col = "close" if "close" in aligned.columns else ("Close" if "Close" in aligned.columns else None)
     if not close_col:
@@ -129,11 +140,16 @@ def _apply_live_tier1a_and_1b(
 
     nearest = pois[0]
     pips_away = nearest["pips_dist"]
+    conf = nearest["confidence"]
     anti_chase_ok = bool(lmap.get("anti_chase_ok", True)) if isinstance(lmap, dict) else True
-    cascade = str(lmap.get("cascade") or lmap.get("timeframe_cascade") or "D-H1-5") if isinstance(lmap, dict) else "D-H1-5"
+    cascade = (
+        str(lmap.get("cascade") or lmap.get("timeframe_cascade") or "D-H1-5")
+        if isinstance(lmap, dict)
+        else "D-H1-5"
+    )
 
     out_msg = base_map_msg
-    if 0.0 < pips_away <= TIER1A_APPROACH_PIPS:
+    if is_in_tier1a_approach_band(pips_away, min_pips=TIER1A_MIN_APPROACH_PIPS, max_pips=TIER1A_MAX_APPROACH_PIPS):
         out_msg = append_tier_1a_to_liquidity_map(
             liquidity_map_text=out_msg,
             symbol=symbol,
@@ -144,16 +160,22 @@ def _apply_live_tier1a_and_1b(
             pips_away=pips_away,
             anti_chase_ok=anti_chase_ok,
             ts_utc=ts_py,
+            min_pips=TIER1A_MIN_APPROACH_PIPS,
+            max_pips=TIER1A_MAX_APPROACH_PIPS,
         )
 
-    # Tier 1B: price tapped POI (within 0.5 pip of zone boundary) and grade is A+/A/B
-    if pips_away <= 0.5 and nearest["grade"] in {"A+", "A", "B"}:
+    # Tier 1B: price tapped POI (within 0.5 pip of zone boundary) and confidence meets threshold
+    if pips_away <= 0.5 and conf >= TIER1B_MIN_CONFIDENCE:
         bar_tag = str(latest_ts)
         dedup_key = f"T1B|{symbol.upper()}|{cascade}|{nearest['poi_type']}|{nearest['zone']}|{bar_tag}"
         sent_keys = _load_tier1_v1_state()
         if dedup_key not in sent_keys:
             struct_tag = "MSS" if nearest["direction"] in {"BUY", "SELL"} else "BOS"
-            inv_lvl = str(lmap.get("invalidation") or "Structural swing/wick invalidation level") if isinstance(lmap, dict) else "Structural swing/wick invalidation level"
+            inv_lvl = (
+                str(lmap.get("invalidation") or "Structural swing/wick invalidation level")
+                if isinstance(lmap, dict)
+                else "Structural swing/wick invalidation level"
+            )
             checklist = [
                 "Liquidity sweep / inducement capture confirmed",
                 f"Displacement candle + {struct_tag} confirmation on lower TF",
@@ -164,7 +186,7 @@ def _apply_live_tier1a_and_1b(
                 symbol=symbol,
                 cascade=cascade,
                 structure_tag=struct_tag,
-                grade=nearest["grade"],
+                confidence=conf,
                 poi_type=nearest["poi_type"],
                 poi_zone=nearest["zone"],
                 tap_price=px_fmt,
@@ -172,6 +194,7 @@ def _apply_live_tier1a_and_1b(
                 invalidation_level=inv_lvl,
                 ts_utc=ts_py,
                 send_fn=send_fn,
+                min_confidence=TIER1B_MIN_CONFIDENCE,
             ):
                 sent_keys.add(dedup_key)
                 _save_tier1_v1_state(sent_keys)
@@ -179,31 +202,28 @@ def _apply_live_tier1a_and_1b(
     return out_msg
 '''
 
-if "def _apply_live_tier1a_and_1b(" not in src:
-    anchor = "def append_tier_1a_to_liquidity_map("
-    idx = src.find(anchor)
-    if idx != -1:
-        src = src[:idx] + live_hook_block + "\n" + src[idx:]
-    else:
-        src = src + "\n" + live_hook_block
+start_l = src.find("TIER1_V1_STATE_FILE =")
+end_l = src.find("def append_tier_1a_to_liquidity_map(")
+if start_l != -1 and end_l != -1:
+    src = src[:start_l] + live_hook_block + "\n" + src[end_l:]
 
-# Wire inside dispatch_liquidity_maps around msg_w / msg_s if present
-if "_apply_live_tier1a_and_1b(symbol, aligned, lmap," not in src:
-    target_w = "if send_telegram(msg_w):"
-    if target_w in src:
-        src = src.replace(
-            target_w,
-            'msg_w = _apply_live_tier1a_and_1b(symbol, aligned, lmap, msg_w, send_telegram)\n        ' + target_w,
-            1,
-        )
-    target_s = "if send_telegram(msg_s):"
-    if target_s in src:
-        src = src.replace(
-            target_s,
-            'msg_s = _apply_live_tier1a_and_1b(symbol, aligned, lmap, msg_s, send_telegram)\n            ' + target_s,
-            1,
-        )
+# Ensure call-site hooks exist once with matching indentation
+cleaned_lines = [
+    line for line in src.splitlines()
+    if "_apply_live_tier1a_and_1b(symbol, aligned, lmap, msg_w, send_telegram)" not in line
+    and "_apply_live_tier1a_and_1b(symbol, aligned, lmap, msg_s, send_telegram)" not in line
+]
+src = "\n".join(cleaned_lines) + ("\n" if src.endswith("\n") else "")
+
+for target in ("if send_telegram(msg_w):", "if send_telegram(msg_s):"):
+    msg_var = "msg_w" if "msg_w" in target else "msg_s"
+    pos = src.find(target)
+    if pos != -1:
+        line_start = src.rfind("\n", 0, pos) + 1
+        indent = src[line_start:pos]
+        hook_line = f"{indent}{msg_var} = _apply_live_tier1a_and_1b(symbol, aligned, lmap, {msg_var}, send_telegram)\n"
+        src = src[:line_start] + hook_line + src[line_start:]
 
 ast.parse(src)
 watcher_path.write_text(src, encoding="utf-8")
-print("Live Tier 1A / Tier 1B hook-up applied and verified with ast.parse.")
+print("Hooked 10-20 pip Tier 1A and confidence-gated Tier 1B cleanly and passed ast.parse.")
