@@ -193,7 +193,7 @@ def sync_ff_red_folders() -> List[Dict]:
             }
             for ev in raw_events
             if str(ev.get("impact", "")).lower() == "high"
-            and str(ev.get("country", "")).upper() in ("USD", "EUR", "GBP")
+            and str(ev.get("country", "")).upper() in ("USD", "EUR", "GBP", "AUD", "NZD", "CAD", "CHF")
         ]
         FF_CACHE_JSON.write_text(json.dumps({"fetched_at": now_epoch, "events": red_events}, indent=2), encoding="utf-8")
         return red_events
@@ -207,22 +207,43 @@ def sync_ff_red_folders() -> List[Dict]:
         return []
 
 
+_TIER1_NEWS_KEYWORDS = (
+    "non-farm",
+    "nonfarm",
+    "nfp",
+    "fomc",
+    "federal funds rate",
+    "interest rate",
+    "rate statement",
+    "monetary policy",
+    "cpi",
+    "consumer price index",
+)
+
+
+def _is_tier1_event(title: str) -> bool:
+    t = (title or "").lower()
+    return any(k in t for k in _TIER1_NEWS_KEYWORDS)
+
+
 def evaluate_news_regime(
     ts_est: pd.Timestamp, symbol: str, red_events: List[Dict]
 ) -> Tuple[str, float, float, str]:
     """
-    Evaluate Forex Factory Red-Folder regime for the active symbol:
-    Returns (mode, min_pcal_required, risk_cap_mult, reason):
-    - 'FULL_DAY_SKIP': >=2 Red-Folder events on the same day for symbol's currencies
-    - 'HARD_SKIP': Inside -90m to +20m spike window of a Red-Folder release
-    - 'CONDITIONAL_PROCEED': +20m to +180m post-news expansion (requires P_cal >= 0.82, max 0.50R)
-    - 'NORMAL': Standard trading rules (P_cal >= 0.82, up to 1.25R)
+    Event-aware Forex Factory Red-Folder regime (no automatic full-day skip):
+    - Simultaneous releases at the same timestamp merge into one release cluster.
+    - Tier-1 (NFP / FOMC / Rate Decisions / CPI): -45m to +30m HARD_SKIP, +30m to +180m CONDITIONAL_PROCEED (0.50R).
+    - Standard Red Folders: -35m to +20m HARD_SKIP, +20m to +150m CONDITIONAL_PROCEED (0.50R).
+    - Two-red day escalation:
+        * Default: timed pause around each cluster independently; clean intra-day windows remain NORMAL.
+        * Proximity bridge (<= 180m apart): widens combined hard pause across both clusters.
+        * Dual Tier-1 day: widens each Tier-1 hard pause to -60m..+45m and caps gap at CONDITIONAL_PROCEED (0.50R).
     """
     ccys = {symbol[:3], symbol[3:]}
     ts_utc = ts_est.tz_convert("UTC")
     day_str = ts_est.strftime("%Y-%m-%d")
 
-    relevant_today = []
+    raw_today: List[Tuple[pd.Timestamp, str, bool]] = []
     for ev in red_events:
         if ev.get("country") not in ccys or not ev.get("date"):
             continue
@@ -231,28 +252,68 @@ def evaluate_news_regime(
             ev_utc = ev_ts.tz_convert("UTC") if ev_ts.tzinfo else ev_ts.tz_localize("UTC")
             ev_est = ev_utc.tz_convert("Etc/GMT+4")
             if ev_est.strftime("%Y-%m-%d") == day_str:
-                relevant_today.append((ev_utc, ev.get("title", "Red Folder")))
+                title = ev.get("title", "Red Folder")
+                raw_today.append((ev_utc, title, _is_tier1_event(title)))
         except Exception:
             continue
 
-    if len(relevant_today) >= 2:
-        titles = ", ".join(t for _, t in relevant_today[:3])
-        return "FULL_DAY_SKIP", 1.0, 0.0, f"Clustered Red-Folder Day ({titles})"
+    if not raw_today:
+        return "NORMAL", 0.82, 1.25, ""
 
-    for ev_utc, title in relevant_today:
-        diff_mins = (ts_utc - ev_utc).total_seconds() / 60.0
-        if -90.0 <= diff_mins <= 20.0:
-            return "HARD_SKIP", 1.0, 0.0, f"Red-Folder Spike Blackout: {title} ({int(diff_mins):+}m)"
-        if 20.0 < diff_mins <= 180.0:
-            return (
-                "CONDITIONAL_PROCEED",
-                0.82,
-                0.50,
-                f"Post-News Expansion ({title} +{int(diff_mins)}m | P_cal >= 82% & 0.50R cap)",
-            )
+    # Group simultaneous releases (same timestamp) into single release clusters
+    grouped: Dict[pd.Timestamp, Dict] = {}
+    for ev_utc, title, is_t1 in sorted(raw_today, key=lambda x: x[0]):
+        if ev_utc not in grouped:
+            grouped[ev_utc] = {"ev_utc": ev_utc, "titles": [title], "is_tier1": is_t1}
+        else:
+            if title not in grouped[ev_utc]["titles"]:
+                grouped[ev_utc]["titles"].append(title)
+            grouped[ev_utc]["is_tier1"] = grouped[ev_utc]["is_tier1"] or is_t1
+
+    clusters = list(grouped.values())
+    tier1_count = sum(1 for c in clusters if c["is_tier1"])
+    dual_tier1 = tier1_count >= 2
+
+    windows = []
+    for c in clusters:
+        if dual_tier1 and c["is_tier1"]:
+            pre_m, post_m, recal_m = 60.0, 45.0, 180.0
+        elif c["is_tier1"]:
+            pre_m, post_m, recal_m = 45.0, 30.0, 180.0
+        else:
+            pre_m, post_m, recal_m = 35.0, 20.0, 150.0
+        label = " + ".join(c["titles"][:2])
+        windows.append({
+            "ev_utc": c["ev_utc"],
+            "label": label,
+            "is_tier1": c["is_tier1"],
+            "hard_start": c["ev_utc"] - pd.Timedelta(minutes=pre_m),
+            "hard_end": c["ev_utc"] + pd.Timedelta(minutes=post_m),
+            "recal_end": c["ev_utc"] + pd.Timedelta(minutes=recal_m),
+        })
+
+    # Proximity rule: if two release clusters are within 3 hours (180m), bridge their hard-pause envelope
+    for i in range(len(windows) - 1):
+        gap_mins = (windows[i + 1]["ev_utc"] - windows[i]["ev_utc"]).total_seconds() / 60.0
+        if gap_mins <= 180.0:
+            windows[i]["hard_end"] = max(windows[i]["hard_end"], windows[i + 1]["hard_end"])
+            windows[i]["label"] = f"{windows[i]['label']} -> {windows[i + 1]['label']}"
+
+    for w in windows:
+        if w["hard_start"] <= ts_utc <= w["hard_end"]:
+            diff_mins = int((ts_utc - w["ev_utc"]).total_seconds() / 60.0)
+            tier_tag = "Tier-1 " if w["is_tier1"] else ""
+            return "HARD_SKIP", 1.0, 0.0, f"{tier_tag}Red-Folder Pause: {w['label']} ({diff_mins:+}m)"
+
+    for w in windows:
+        if w["hard_end"] < ts_utc <= w["recal_end"]:
+            diff_mins = int((ts_utc - w["ev_utc"]).total_seconds() / 60.0)
+            return "CONDITIONAL_PROCEED", 0.82, 0.50, f"Post-News Recalibration: {w['label']} (+{diff_mins}m, 0.50R cap)"
+
+    if dual_tier1 and windows[0]["ev_utc"] < ts_utc < windows[-1]["ev_utc"]:
+        return "CONDITIONAL_PROCEED", 0.82, 0.50, "Dual Tier-1 Day Inter-Release Cap (0.50R)"
 
     return "NORMAL", 0.82, 1.25, ""
-
 
 def check_circuit_breakers(
     paper_df: pd.DataFrame, ts_est: pd.Timestamp, symbol: str, direction: str, session_win: str
