@@ -1828,3 +1828,8 @@ logged_utc,bar_ts_utc,symbol,cascade,direction,reason_code,detail,meta_json
 2026-12-17T15:20:27.612399+00:00,2026-12-17 11:10:00-04:00,EURUSD,D-H1-5m,SELL,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
 2026-12-17T15:40:26.927061+00:00,2026-12-17 11:34:00-04:00,EURUSD,D-H1-5m,SELL,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
 2026-12-17T15:40:26.932220+00:00,2026-12-17 11:38:00-04:00,EURUSD,D-H1-5m,SELL,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-17T15:50:54.003417+00:00,2026-12-17 11:39:00-04:00,EURUSD,D-H1-5m,SELL,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-17T15:50:54.005132+00:00,2026-12-17 11:40:00-04:00,EURUSD,D-H1-5m,SELL,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-17T15:50:54.006804+00:00,2026-12-17 11:41:00-04:00,EURUSD,D-H1-5m,SELL,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-17T15:50:54.008490+00:00,2026-12-17 11:42:00-04:00,EURUSD,D-H1-5m,SELL,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-17T15:50:54.010117+00:00,2026-12-17 11:43:00-04:00,EURUSD,D-H1-5m,SELL,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
