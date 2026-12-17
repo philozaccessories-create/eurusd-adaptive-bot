@@ -1,3 +1,4 @@
+from filter_telemetry import record_filter_rejection
 #!/usr/bin/env python3
 """
 cloud_watcher.py (v2.3 — Strict Signal Generation & 65% WR Filter Lock)
@@ -145,7 +146,12 @@ def fetch_cloud_m1(symbol: str = "EURUSD") -> pd.DataFrame:
         if values:
             df = pd.DataFrame(values)
             df["timestamp"] = pd.to_datetime(df["datetime"], utc=True)
-            df = df.set_index("timestamp")[["open", "high", "low", "close"]].astype(float)
+            df = df.set_index("timestamp")[["open", "high", "low", "close"]].apply(
+                lambda s: pd.to_numeric(
+                    s.replace({True: float("nan"), False: float("nan"), "True": float("nan"), "False": float("nan")}),
+                    errors="coerce",
+                )
+            ).dropna(how="any")
             out = df[~df.index.duplicated(keep="last")].sort_index()
             _RUN_M1_CACHE[sym_clean] = out.copy()
             return out
@@ -855,9 +861,12 @@ def process_symbol(symbol: str, paper_df: pd.DataFrame, red_events: List[Dict]) 
                 realized += part_pnl
                 rem_w = 0.60
                 active_sl = entry_px
-                paper_df.loc[idx, ["tp1_hit", "remaining_weight", "realized_usd", "active_sl"]] = [
-                    True, rem_w, realized, active_sl
-                ]
+                if "tp1_hit" in paper_df.columns and paper_df["tp1_hit"].dtype != object:
+                    paper_df["tp1_hit"] = paper_df["tp1_hit"].astype("object")
+                paper_df.loc[idx, "tp1_hit"] = True
+                paper_df.loc[idx, "remaining_weight"] = float(rem_w)
+                paper_df.loc[idx, "realized_usd"] = float(realized)
+                paper_df.loc[idx, "active_sl"] = float(active_sl)
                 send_telegram(
                     f"🔒 <b>{symbol} TP1 HIT (+1.0R) — #{int(paper_df.loc[idx, 'signal_id'])}</b>\n"
                     f"• 40% Partial Banked: <b>+${part_pnl}</b> | Stop moved to Break-Even (<code>{entry_px}</code>)\n"
@@ -869,7 +878,11 @@ def process_symbol(symbol: str, paper_df: pd.DataFrame, red_events: List[Dict]) 
                 part_pnl = round(trade_risk_usd * 0.40 * rr2, 2)
                 realized += part_pnl
                 rem_w = 0.20
-                paper_df.loc[idx, ["tp2_hit", "remaining_weight", "realized_usd"]] = [True, rem_w, realized]
+                if "tp2_hit" in paper_df.columns and paper_df["tp2_hit"].dtype != object:
+                    paper_df["tp2_hit"] = paper_df["tp2_hit"].astype("object")
+                paper_df.loc[idx, "tp2_hit"] = True
+                paper_df.loc[idx, "remaining_weight"] = float(rem_w)
+                paper_df.loc[idx, "realized_usd"] = float(realized)
                 send_telegram(
                     f"🎯 <b>{symbol} TP2 HIT ({rr2:.1f}R) — #{int(paper_df.loc[idx, 'signal_id'])}</b>\n"
                     f"• 40% Partial Banked: <b>+${part_pnl}</b> (Total Realized: <b>+${round(realized, 2)}</b>)\n"
@@ -893,10 +906,26 @@ def process_symbol(symbol: str, paper_df: pd.DataFrame, red_events: List[Dict]) 
         # 2. Evaluate Forex Factory Red-Folder Regime & New Signals
         news_mode, min_pcal_req, risk_cap, news_reason = evaluate_news_regime(ts, symbol, red_events)
         if news_mode in ("FULL_DAY_SKIP", "HARD_SKIP"):
+            record_filter_rejection(
+                symbol=symbol,
+                bar_ts=ts,
+                reason_code="news_filter",
+                detail=str(news_reason),
+                meta={"news_mode": news_mode, "min_pcal_req": min_pcal_req},
+            )
             continue
 
         for sig in model.evaluate_bar_all(ts, row):
             if sig.confidence_prob < min_pcal_req:
+                record_filter_rejection(
+                    symbol=symbol,
+                    bar_ts=ts,
+                    cascade=getattr(sig, "cascade", ""),
+                    direction=getattr(sig, "direction", ""),
+                    reason_code="confidence_or_news_pcal",
+                    detail=f"conf={sig.confidence_prob:.4f} < req={min_pcal_req:.4f}",
+                    meta={"news_mode": news_mode, "trade_type": getattr(sig, "trade_type", "")},
+                )
                 continue
 
             dup = paper_df[
@@ -906,6 +935,14 @@ def process_symbol(symbol: str, paper_df: pd.DataFrame, red_events: List[Dict]) 
                 & (paper_df["direction"] == sig.direction)
             ]
             if not dup.empty:
+                record_filter_rejection(
+                    symbol=symbol,
+                    bar_ts=ts,
+                    cascade=getattr(sig, "cascade", ""),
+                    direction=getattr(sig, "direction", ""),
+                    reason_code="duplicate_open_setup",
+                    detail=f"open_count={len(dup)} for {sig.trade_type} {sig.direction}",
+                )
                 continue
 
             usd_quote = {"EURUSD", "GBPUSD", "AUDUSD", "NZDUSD"}
@@ -930,10 +967,26 @@ def process_symbol(symbol: str, paper_df: pd.DataFrame, red_events: List[Dict]) 
             else:
                 usd_pair_dup = open_df.iloc[0:0]
             if not usd_pair_dup.empty:
+                record_filter_rejection(
+                    symbol=symbol,
+                    bar_ts=ts,
+                    cascade=getattr(sig, "cascade", ""),
+                    direction=getattr(sig, "direction", ""),
+                    reason_code="usd_exposure_guard",
+                    detail=f"conflicting_side={sig_usd_side} ({len(usd_pair_dup)} open)",
+                )
                 continue
 
-            tripped, _ = check_circuit_breakers(paper_df, ts, symbol, sig.direction, sig.session_window)
+            tripped, cb_reason = check_circuit_breakers(paper_df, ts, symbol, sig.direction, sig.session_window)
             if tripped:
+                record_filter_rejection(
+                    symbol=symbol,
+                    bar_ts=ts,
+                    cascade=getattr(sig, "cascade", ""),
+                    direction=getattr(sig, "direction", ""),
+                    reason_code="circuit_breaker",
+                    detail=str(cb_reason or ""),
+                )
                 continue
 
             eff_mult = min(sig.risk_multiplier, risk_cap)
@@ -989,8 +1042,16 @@ def run_cycle():
     latest_ts = pd.Timestamp.now(tz="Etc/GMT+4")
     for sym in symbols:
         try:
+            if not paper_df.empty:
+                for _bcol in ("tp1_hit", "tp2_hit"):
+                    if _bcol in paper_df.columns:
+                        paper_df[_bcol] = paper_df[_bcol].astype("object")
+                for _fcol in ("remaining_weight", "realized_usd", "active_sl", "pips_result", "paper_pnl_usd", "exit_price"):
+                    if _fcol in paper_df.columns:
+                        paper_df[_fcol] = pd.to_numeric(paper_df[_fcol], errors="coerce").astype("float64")
             paper_df, latest_ts = process_symbol(sym, paper_df, red_events)
         except Exception as exc:
+            print(f"[{sym} ERROR] {exc}")
             print(f"[{sym} ERROR] {exc}")
 
     paper_df.to_csv(PAPER_LOG_CSV, index=False)
