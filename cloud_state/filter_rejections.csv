@@ -1825,3 +1825,4 @@ logged_utc,bar_ts_utc,symbol,cascade,direction,reason_code,detail,meta_json
 2026-12-17T14:11:31.226332+00:00,2026-12-17 10:03:00-04:00,EURGBP,,,news_filter,Tier-1 Red-Folder Pause: Main Refinancing Rate + Monetary Policy Statement -> ECB Press Conference (+48m),"{""news_mode"": ""HARD_SKIP"", ""min_pcal_req"": 1.0}"
 2026-12-17T14:11:31.226900+00:00,2026-12-17 10:04:00-04:00,EURGBP,,,news_filter,Tier-1 Red-Folder Pause: Main Refinancing Rate + Monetary Policy Statement -> ECB Press Conference (+49m),"{""news_mode"": ""HARD_SKIP"", ""min_pcal_req"": 1.0}"
 2026-12-17T14:11:31.227458+00:00,2026-12-17 10:05:00-04:00,EURGBP,,,news_filter,Tier-1 Red-Folder Pause: Main Refinancing Rate + Monetary Policy Statement -> ECB Press Conference (+50m),"{""news_mode"": ""HARD_SKIP"", ""min_pcal_req"": 1.0}"
+2026-12-17T15:20:27.612399+00:00,2026-12-17 11:10:00-04:00,EURUSD,D-H1-5m,SELL,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
