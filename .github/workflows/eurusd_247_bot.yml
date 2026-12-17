@@ -2,6 +2,15 @@ name: EURUSD 24/7 Cloud Signal Watcher
 
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: "Run mode: 'full' (Twelve Data 10m refresh) or 'scout' (yfinance harmonized 2m check)"
+        required: false
+        default: "full"
+        type: choice
+        options:
+          - full
+          - scout
 
 permissions:
   contents: write
@@ -19,15 +28,41 @@ jobs:
           python-version: '3.11'
 
       - name: Install dependencies
-        run: pip install pandas numpy
+        run: |
+          pip install pandas numpy
+          if [ "${{ github.event.inputs.mode || 'full' }}" = "scout" ]; then
+            pip install yfinance
+          fi
 
-      - name: Run Cloud Signal & Liquidity Cycle
+      - name: Run Cloud Signal, Scout & Liquidity Cycle
         env:
           TWELVEDATA_API_KEY: ${{ secrets.TWELVEDATA_API_KEY }}
-          WATCH_SYMBOLS: ${{ vars.WATCH_SYMBOLS || 'EURUSD' }}
+          WATCH_SYMBOLS: ${{ vars.WATCH_SYMBOLS || 'EURUSD,GBPUSD,AUDUSD,NZDUSD,USDCAD,USDCHF,EURGBP' }}
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
-        run: python cloud_watcher.py
+          RUN_MODE: ${{ github.event.inputs.mode || 'full' }}
+        run: |
+          if [ "$RUN_MODE" = "scout" ]; then
+            python - << 'PYEOF'
+          import cloud_watcher as cw
+          import scout_pois as sp
+
+          res = sp.run_harmonized_scout_cycle(
+              fetch_single_td_m1_fn=cw.fetch_cloud_m1,
+              prepare_aligned_fn=lambda sym, df: cw.AdaptiveCascadeModel(
+                  symbol=sym, min_rr=1.5, min_confidence=0.82, enable_scalp=False, allow_offhours=True
+              ).prepare(df),
+              build_lmap_fn=lambda sym, al: cw.AdaptiveCascadeModel(
+                  symbol=sym, min_rr=1.5, min_confidence=0.82, enable_scalp=False, allow_offhours=True
+              ).generate_liquidity_map(al),
+              alert_three_tier_fn=cw.run_independent_three_tier_alerts,
+              send_telegram_fn=cw.send_telegram,
+          )
+          print("Scout cycle result:", res)
+          PYEOF
+          else
+            python cloud_watcher.py
+          fi
 
       - name: Persist Watermarks & Trade Logs
         run: |
@@ -36,6 +71,7 @@ jobs:
           git add cloud_state/
           git diff --staged --quiet || git commit -m "Update cloud state & trade ledger"
           git push
+
       - name: Summarize filter rejections (10m run)
         if: always()
         run: |
@@ -53,6 +89,7 @@ jobs:
                   if 'symbol' in df.columns:
                       print(df.groupby(['symbol', 'reason_code']).size().to_string())
           PYEOF
+
       - name: Upload filter rejections artifact
         if: always()
         uses: actions/upload-artifact@v4
