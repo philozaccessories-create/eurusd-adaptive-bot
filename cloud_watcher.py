@@ -788,6 +788,156 @@ def _apply_live_tier1a_and_1b(
 
     return out_msg
 
+
+BOOL_PAPER_COLS = ("tp1_hit", "tp2_hit")
+FLOAT_PAPER_COLS = (
+    "entry_price",
+    "stop_loss",
+    "active_sl",
+    "tp1_1r",
+    "tp2_erl",
+    "tp3_macro",
+    "remaining_weight",
+    "realized_usd",
+    "pips_result",
+    "paper_pnl_usd",
+    "exit_price",
+    "confidence_prob",
+    "risk_multiplier",
+    "rr_planned",
+)
+
+
+def normalize_paper_log_dtypes(df: pd.DataFrame) -> pd.DataFrame:
+    """Ensure boolean hit flags use object dtype and numeric columns use float64."""
+    if df is None or df.empty:
+        return df
+    out = df.copy()
+    for col in BOOL_PAPER_COLS:
+        if col in out.columns:
+            out[col] = out[col].astype("object")
+    for col in FLOAT_PAPER_COLS:
+        if col in out.columns:
+            out[col] = pd.to_numeric(out[col], errors="coerce").astype("float64")
+    return out
+
+
+def reconcile_open_positions(
+    paper_df: pd.DataFrame,
+    df_m1: pd.DataFrame,
+    symbol: str,
+    pip_size: float,
+    spread: float,
+    dec: int,
+    base_risk_usd: float = 100.0,
+) -> tuple[pd.DataFrame, int]:
+    """Replay all available bars from entry_time_est for OPEN positions on symbol."""
+    if paper_df is None or paper_df.empty or df_m1 is None or df_m1.empty:
+        return normalize_paper_log_dtypes(paper_df), 0
+
+    df = normalize_paper_log_dtypes(paper_df)
+    open_indices = list(df[(df["status"] == "OPEN") & (df["symbol"] == symbol)].index)
+    if not open_indices:
+        return df, 0
+
+    reconciled_count = 0
+    idx_tz = df_m1.index.tz
+
+    for idx in open_indices:
+        entry_raw = df.loc[idx, "entry_time_est"]
+        if not entry_raw:
+            continue
+        entry_ts = pd.Timestamp(entry_raw)
+        if idx_tz is not None:
+            entry_ts = entry_ts.tz_localize(idx_tz) if entry_ts.tz is None else entry_ts.tz_convert(idx_tz)
+        elif entry_ts.tz is not None:
+            entry_ts = entry_ts.tz_localize(None)
+
+        bars = df_m1[df_m1.index >= entry_ts]
+        if bars.empty:
+            continue
+
+        direction = str(df.loc[idx, "direction"])
+        entry_px = float(df.loc[idx, "entry_price"])
+        orig_sl = float(df.loc[idx, "stop_loss"])
+        active_sl = float(df.loc[idx, "active_sl"]) if pd.notna(df.loc[idx, "active_sl"]) else orig_sl
+        tp1 = float(df.loc[idx, "tp1_1r"]) if pd.notna(df.loc[idx, "tp1_1r"]) else float("inf")
+        tp2 = float(df.loc[idx, "tp2_erl"]) if pd.notna(df.loc[idx, "tp2_erl"]) else float("inf")
+        tp3 = float(df.loc[idx, "tp3_macro"]) if pd.notna(df.loc[idx, "tp3_macro"]) else float("inf")
+        tp1_hit = bool(df.loc[idx, "tp1_hit"]) if pd.notna(df.loc[idx, "tp1_hit"]) else False
+        tp2_hit = bool(df.loc[idx, "tp2_hit"]) if pd.notna(df.loc[idx, "tp2_hit"]) else False
+        rem_w = float(df.loc[idx, "remaining_weight"]) if pd.notna(df.loc[idx, "remaining_weight"]) else 1.0
+        realized = float(df.loc[idx, "realized_usd"]) if pd.notna(df.loc[idx, "realized_usd"]) else 0.0
+        risk_mult = float(df.loc[idx, "risk_multiplier"]) if pd.notna(df.loc[idx, "risk_multiplier"]) else 1.0
+        trade_risk_usd = base_risk_usd * risk_mult
+        orig_sl_dist = abs(entry_px - orig_sl)
+        if orig_sl_dist <= 0:
+            continue
+
+        closed_here = False
+        for ts, b in bars.iterrows():
+            hi, lo = float(b["high"]), float(b["low"])
+            sl_hit = (lo <= active_sl) if direction == "BUY" else (hi + spread >= active_sl)
+            if sl_hit:
+                close_px = active_sl
+                pips = ((close_px - entry_px) if direction == "BUY" else (entry_px - close_px)) / pip_size
+                rem_pnl = trade_risk_usd * rem_w * (((close_px - entry_px) if direction == "BUY" else (entry_px - close_px)) / orig_sl_dist)
+                total_pnl = round(realized + rem_pnl, 2)
+                final_status = "BE_HIT" if (tp1_hit and total_pnl >= 0) else "SL_HIT"
+                df.loc[idx, "status"] = final_status
+                df.loc[idx, "exit_time_est"] = str(ts)
+                df.loc[idx, "exit_price"] = float(round(close_px, dec))
+                df.loc[idx, "pips_result"] = float(round(pips, 1))
+                df.loc[idx, "paper_pnl_usd"] = float(total_pnl)
+                df.loc[idx, "remaining_weight"] = 0.0
+                df.loc[idx, "realized_usd"] = float(total_pnl)
+                reconciled_count += 1
+                closed_here = True
+                break
+
+            if not tp1_hit and ((direction == "BUY" and hi >= tp1) or (direction == "SELL" and lo + spread <= tp1)):
+                part_pnl = round(trade_risk_usd * 0.40 * 1.0, 2)
+                realized = round(realized + part_pnl, 2)
+                rem_w = 0.60
+                active_sl = entry_px
+                tp1_hit = True
+                df.loc[idx, "tp1_hit"] = True
+                df.loc[idx, "remaining_weight"] = float(rem_w)
+                df.loc[idx, "realized_usd"] = float(realized)
+                df.loc[idx, "active_sl"] = float(active_sl)
+
+            if not tp2_hit and ((direction == "BUY" and hi >= tp2) or (direction == "SELL" and lo + spread <= tp2)):
+                rr2 = abs(tp2 - entry_px) / orig_sl_dist
+                part_pnl = round(trade_risk_usd * 0.40 * rr2, 2)
+                realized = round(realized + part_pnl, 2)
+                rem_w = 0.20
+                tp2_hit = True
+                df.loc[idx, "tp2_hit"] = True
+                df.loc[idx, "remaining_weight"] = float(rem_w)
+                df.loc[idx, "realized_usd"] = float(realized)
+
+            if (direction == "BUY" and hi >= tp3) or (direction == "SELL" and lo + spread <= tp3):
+                rr3 = abs(tp3 - entry_px) / orig_sl_dist
+                part_pnl = round(trade_risk_usd * rem_w * rr3, 2)
+                total_pnl = round(realized + part_pnl, 2)
+                pips = ((tp3 - entry_px) if direction == "BUY" else (entry_px - tp3)) / pip_size
+                df.loc[idx, "status"] = "TP_HIT"
+                df.loc[idx, "exit_time_est"] = str(ts)
+                df.loc[idx, "exit_price"] = float(round(tp3, dec))
+                df.loc[idx, "pips_result"] = float(round(pips, 1))
+                df.loc[idx, "paper_pnl_usd"] = float(total_pnl)
+                df.loc[idx, "remaining_weight"] = 0.0
+                df.loc[idx, "realized_usd"] = float(total_pnl)
+                reconciled_count += 1
+                closed_here = True
+                break
+
+        if not closed_here and (tp1_hit or tp2_hit):
+            reconciled_count += 1
+
+    return df, reconciled_count
+
+
 def process_symbol(symbol: str, paper_df: pd.DataFrame, red_events: List[Dict]) -> tuple[pd.DataFrame, pd.Timestamp]:
     spec = PAIR_SPECS.get(symbol, PAIR_SPECS["EURUSD"])
     pip_size = spec["pip_size"]
@@ -804,6 +954,10 @@ def process_symbol(symbol: str, paper_df: pd.DataFrame, red_events: List[Dict]) 
         allow_offhours=True,
     )
     partner_df, inverse_smt = load_smt_partner_for_watcher(symbol, fetch_cloud_m1)
+    paper_df = normalize_paper_log_dtypes(paper_df)
+    paper_df, rec_n = reconcile_open_positions(paper_df, df_m1, symbol, pip_size, spread, dec, base_risk_usd)
+    if rec_n > 0:
+        print(f"[RECONCILE] {symbol}: updated {rec_n} open position(s) across {len(df_m1)} bars")
     aligned = model.prepare(df_m1, partner_df=partner_df, inverse_smt=inverse_smt)
 
     dispatch_liquidity_maps(model, aligned, symbol, red_events)
