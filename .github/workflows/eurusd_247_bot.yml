@@ -57,7 +57,7 @@ jobs:
       - name: Run Cloud Signal, Scout & Liquidity Cycle
         env:
           TWELVEDATA_API_KEY: ${{ secrets.TWELVEDATA_API_KEY }}
-          WATCH_SYMBOLS: ${{ vars.WATCH_SYMBOLS || 'EURUSD,GBPUSD,AUDUSD,NZDUSD,USDCAD,USDCHF,EURGBP' }}
+          WATCH_SYMBOLS: ${{ vars.WATCH_SYMBOLS || 'EURUSD,USDCAD,USDCHF,AUDJPY,EURAUD,EURCAD,GBPJPY' }}
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
           EFF_MODE: ${{ steps.resolve_mode.outputs.eff_mode }}

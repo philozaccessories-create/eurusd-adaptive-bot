@@ -1205,7 +1205,7 @@ def run_cycle():
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     paper_df = load_paper_ledger()
     red_events = sync_ff_red_folders()
-    symbols = [s.strip().upper().replace("_", "") for s in os.environ.get("WATCH_SYMBOLS", "EURUSD,AUDUSD,NZDUSD,GBPUSD,USDCAD,USDCHF,EURGBP").split(",") if s.strip()]
+    symbols = [s.strip().upper().replace("_", "") for s in os.environ.get("WATCH_SYMBOLS", "EURUSD,USDCAD,USDCHF,AUDJPY,EURAUD,EURCAD,GBPJPY").split(",") if s.strip()]
 
     latest_ts = pd.Timestamp.now(tz="Etc/GMT+4")
     for sym in symbols:
