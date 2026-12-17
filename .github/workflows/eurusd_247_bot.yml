@@ -4,11 +4,12 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Run mode: 'full' (Twelve Data 10m refresh) or 'scout' (yfinance harmonized 2m check)"
+        description: "Run mode: 'auto' (full every 10m, scout on 2m ticks), 'full', or 'scout'"
         required: false
-        default: "full"
+        default: "auto"
         type: choice
         options:
+          - auto
           - full
           - scout
 
@@ -27,10 +28,29 @@ jobs:
         with:
           python-version: '3.11'
 
+      - name: Resolve effective run mode
+        id: resolve_mode
+        run: |
+          REQ_MODE="${{ github.event.inputs.mode || 'auto' }}"
+          if [ "$REQ_MODE" = "auto" ]; then
+            MIN_NOW=$(date -u +%M)
+            # Strip leading zero for base-10 modulo check
+            MIN_DEC=$((10#$MIN_NOW))
+            if [ $((MIN_DEC % 10)) -eq 0 ]; then
+              EFF_MODE="full"
+            else
+              EFF_MODE="scout"
+            fi
+          else
+            EFF_MODE="$REQ_MODE"
+          fi
+          echo "eff_mode=$EFF_MODE" >> "$GITHUB_OUTPUT"
+          echo "Resolved run mode: $EFF_MODE (requested: $REQ_MODE, UTC minute: $(date -u +%M))"
+
       - name: Install dependencies
         run: |
           pip install pandas numpy
-          if [ "${{ github.event.inputs.mode || 'full' }}" = "scout" ]; then
+          if [ "${{ steps.resolve_mode.outputs.eff_mode }}" = "scout" ]; then
             pip install yfinance
           fi
 
@@ -40,9 +60,9 @@ jobs:
           WATCH_SYMBOLS: ${{ vars.WATCH_SYMBOLS || 'EURUSD,GBPUSD,AUDUSD,NZDUSD,USDCAD,USDCHF,EURGBP' }}
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
-          RUN_MODE: ${{ github.event.inputs.mode || 'full' }}
+          EFF_MODE: ${{ steps.resolve_mode.outputs.eff_mode }}
         run: |
-          if [ "$RUN_MODE" = "scout" ]; then
+          if [ "$EFF_MODE" = "scout" ]; then
             python - << 'PYEOF'
           import cloud_watcher as cw
           import scout_pois as sp
