@@ -36,3 +36,28 @@ jobs:
           git add cloud_state/
           git diff --staged --quiet || git commit -m "Update cloud state & trade ledger"
           git push
+      - name: Summarize filter rejections (10m run)
+        if: always()
+        run: |
+          python3 - <<'PYEOF'
+          from pathlib import Path
+          import pandas as pd
+          p = Path('cloud_state/filter_rejections.csv')
+          if not p.exists() or p.stat().st_size == 0:
+              print('No filter_rejections.csv rows recorded.')
+          else:
+              df = pd.read_csv(p, encoding='utf-8')
+              print('Total rejected events:', len(df))
+              if not df.empty and 'reason_code' in df.columns:
+                  print(df['reason_code'].value_counts().to_string())
+                  if 'symbol' in df.columns:
+                      print(df.groupby(['symbol', 'reason_code']).size().to_string())
+          PYEOF
+      - name: Upload filter rejections artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filter-rejections-${{ github.run_id }}-${{ github.run_attempt }}
+          path: cloud_state/filter_rejections.csv
+          if-no-files-found: ignore
+          retention-days: 7
