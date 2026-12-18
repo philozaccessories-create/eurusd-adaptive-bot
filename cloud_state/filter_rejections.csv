@@ -1880,3 +1880,13 @@ logged_utc,bar_ts_utc,symbol,cascade,direction,reason_code,detail,meta_json
 2026-12-18T11:30:54.688779+00:00,2026-12-18 07:27:00-04:00,USDCHF,W-H4-15m,SELL,usd_exposure_guard,conflicting_side=SHORT_USD (1 open),{}
 2026-12-18T11:30:54.691353+00:00,2026-12-18 07:28:00-04:00,USDCHF,W-H4-15m,SELL,usd_exposure_guard,conflicting_side=SHORT_USD (1 open),{}
 2026-12-18T11:30:54.693922+00:00,2026-12-18 07:29:00-04:00,USDCHF,W-H4-15m,SELL,usd_exposure_guard,conflicting_side=SHORT_USD (1 open),{}
+2026-12-18T11:40:49.140626+00:00,2026-12-18 07:32:00-04:00,EURUSD,W-H4-15m,BUY,duplicate_open_setup,open_count=1 for SWING BUY,{}
+2026-12-18T11:40:49.141911+00:00,2026-12-18 07:33:00-04:00,EURUSD,W-H4-15m,BUY,duplicate_open_setup,open_count=1 for SWING BUY,{}
+2026-12-18T11:40:49.143744+00:00,2026-12-18 07:35:00-04:00,EURUSD,W-H4-15m,BUY,duplicate_open_setup,open_count=1 for SWING BUY,{}
+2026-12-18T11:40:49.145555+00:00,2026-12-18 07:37:00-04:00,EURUSD,W-H4-15m,BUY,duplicate_open_setup,open_count=1 for SWING BUY,{}
+2026-12-18T11:40:49.146732+00:00,2026-12-18 07:38:00-04:00,EURUSD,W-H4-15m,BUY,duplicate_open_setup,open_count=1 for SWING BUY,{}
+2026-12-18T11:40:49.147906+00:00,2026-12-18 07:39:00-04:00,EURUSD,W-H4-15m,BUY,duplicate_open_setup,open_count=1 for SWING BUY,{}
+2026-12-18T11:41:06.123694+00:00,2026-12-18 07:34:00-04:00,USDCHF,W-H4-15m,SELL,usd_exposure_guard,conflicting_side=SHORT_USD (1 open),{}
+2026-12-18T11:41:06.126143+00:00,2026-12-18 07:37:00-04:00,USDCHF,W-H4-15m,SELL,usd_exposure_guard,conflicting_side=SHORT_USD (1 open),{}
+2026-12-18T11:41:06.127814+00:00,2026-12-18 07:38:00-04:00,USDCHF,W-H4-15m,SELL,usd_exposure_guard,conflicting_side=SHORT_USD (1 open),{}
+2026-12-18T11:41:06.129452+00:00,2026-12-18 07:39:00-04:00,USDCHF,W-H4-15m,SELL,usd_exposure_guard,conflicting_side=SHORT_USD (1 open),{}
