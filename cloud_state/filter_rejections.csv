@@ -1845,3 +1845,5 @@ logged_utc,bar_ts_utc,symbol,cascade,direction,reason_code,detail,meta_json
 2026-12-18T08:01:21.298620+00:00,2026-12-18 03:55:00-04:00,EURCAD,W-H4-15m,BUY,duplicate_open_setup,open_count=1 for SWING BUY,{}
 2026-12-18T08:01:21.300577+00:00,2026-12-18 03:56:00-04:00,EURCAD,W-H4-15m,BUY,duplicate_open_setup,open_count=1 for SWING BUY,{}
 2026-12-18T08:01:21.303649+00:00,2026-12-18 03:58:00-04:00,EURCAD,W-H4-15m,BUY,duplicate_open_setup,open_count=1 for SWING BUY,{}
+2026-12-18T10:20:30.286937+00:00,2026-12-18 06:17:00-04:00,EURUSD,W-H4-15m,BUY,duplicate_open_setup,open_count=1 for SWING BUY,{}
+2026-12-18T10:20:30.288430+00:00,2026-12-18 06:18:00-04:00,EURUSD,W-H4-15m,BUY,duplicate_open_setup,open_count=1 for SWING BUY,{}
