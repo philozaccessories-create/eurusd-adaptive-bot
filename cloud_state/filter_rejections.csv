@@ -1868,3 +1868,15 @@ logged_utc,bar_ts_utc,symbol,cascade,direction,reason_code,detail,meta_json
 2026-12-18T11:20:47.223888+00:00,2026-12-18 07:16:00-04:00,USDCHF,W-H4-15m,SELL,usd_exposure_guard,conflicting_side=SHORT_USD (1 open),{}
 2026-12-18T11:20:47.225507+00:00,2026-12-18 07:18:00-04:00,USDCHF,W-H4-15m,SELL,usd_exposure_guard,conflicting_side=SHORT_USD (1 open),{}
 2026-12-18T11:20:47.226832+00:00,2026-12-18 07:19:00-04:00,USDCHF,W-H4-15m,SELL,usd_exposure_guard,conflicting_side=SHORT_USD (1 open),{}
+2026-12-18T11:30:37.693906+00:00,2026-12-18 07:20:00-04:00,EURUSD,W-H4-15m,BUY,duplicate_open_setup,open_count=1 for SWING BUY,{}
+2026-12-18T11:30:37.700312+00:00,2026-12-18 07:25:00-04:00,EURUSD,W-H4-15m,BUY,duplicate_open_setup,open_count=1 for SWING BUY,{}
+2026-12-18T11:30:37.702308+00:00,2026-12-18 07:26:00-04:00,EURUSD,W-H4-15m,BUY,duplicate_open_setup,open_count=1 for SWING BUY,{}
+2026-12-18T11:30:37.704292+00:00,2026-12-18 07:27:00-04:00,EURUSD,W-H4-15m,BUY,duplicate_open_setup,open_count=1 for SWING BUY,{}
+2026-12-18T11:30:37.706230+00:00,2026-12-18 07:28:00-04:00,EURUSD,W-H4-15m,BUY,duplicate_open_setup,open_count=1 for SWING BUY,{}
+2026-12-18T11:30:37.708187+00:00,2026-12-18 07:29:00-04:00,EURUSD,W-H4-15m,BUY,duplicate_open_setup,open_count=1 for SWING BUY,{}
+2026-12-18T11:30:54.678209+00:00,2026-12-18 07:20:00-04:00,USDCHF,W-H4-15m,SELL,usd_exposure_guard,conflicting_side=SHORT_USD (1 open),{}
+2026-12-18T11:30:54.683614+00:00,2026-12-18 07:25:00-04:00,USDCHF,W-H4-15m,SELL,usd_exposure_guard,conflicting_side=SHORT_USD (1 open),{}
+2026-12-18T11:30:54.686211+00:00,2026-12-18 07:26:00-04:00,USDCHF,W-H4-15m,SELL,usd_exposure_guard,conflicting_side=SHORT_USD (1 open),{}
+2026-12-18T11:30:54.688779+00:00,2026-12-18 07:27:00-04:00,USDCHF,W-H4-15m,SELL,usd_exposure_guard,conflicting_side=SHORT_USD (1 open),{}
+2026-12-18T11:30:54.691353+00:00,2026-12-18 07:28:00-04:00,USDCHF,W-H4-15m,SELL,usd_exposure_guard,conflicting_side=SHORT_USD (1 open),{}
+2026-12-18T11:30:54.693922+00:00,2026-12-18 07:29:00-04:00,USDCHF,W-H4-15m,SELL,usd_exposure_guard,conflicting_side=SHORT_USD (1 open),{}
