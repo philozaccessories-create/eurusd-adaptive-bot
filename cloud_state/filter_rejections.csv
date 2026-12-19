@@ -1988,3 +1988,8 @@ logged_utc,bar_ts_utc,symbol,cascade,direction,reason_code,detail,meta_json
 2026-12-19T12:00:45.613453+00:00,2026-12-19 07:55:00-04:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
 2026-12-19T12:00:45.615899+00:00,2026-12-19 07:57:00-04:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
 2026-12-19T12:00:45.618365+00:00,2026-12-19 07:59:00-04:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-19T12:10:37.218148+00:00,2026-12-19 08:00:00-04:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-19T12:10:37.220463+00:00,2026-12-19 08:02:00-04:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-19T12:10:37.222670+00:00,2026-12-19 08:04:00-04:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-19T12:10:37.224867+00:00,2026-12-19 08:06:00-04:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-19T12:10:37.227107+00:00,2026-12-19 08:08:00-04:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
