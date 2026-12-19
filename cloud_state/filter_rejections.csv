@@ -1956,3 +1956,4 @@ logged_utc,bar_ts_utc,symbol,cascade,direction,reason_code,detail,meta_json
 2026-12-19T08:00:44.566093+00:00,2026-12-19 03:55:00-04:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
 2026-12-19T08:00:44.569201+00:00,2026-12-19 03:57:00-04:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
 2026-12-19T08:00:44.571614+00:00,2026-12-19 03:58:00-04:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-19T08:10:59.546096+00:00,2026-12-19 04:00:00-04:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
