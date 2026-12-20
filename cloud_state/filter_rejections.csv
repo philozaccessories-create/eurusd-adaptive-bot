@@ -2100,3 +2100,10 @@ logged_utc,bar_ts_utc,symbol,cascade,direction,reason_code,detail,meta_json
 2026-12-20T08:51:11.536858+00:00,2026-12-20 04:40:00-04:00,EURCAD,D-H1-5m,BUY,circuit_breaker,Session circuit breaker active (2 losses in London_Open),{}
 2026-12-20T08:51:11.539371+00:00,2026-12-20 04:42:00-04:00,EURCAD,D-H1-5m,BUY,circuit_breaker,Session circuit breaker active (2 losses in London_Open),{}
 2026-12-20T08:51:11.541795+00:00,2026-12-20 04:44:00-04:00,EURCAD,D-H1-5m,BUY,circuit_breaker,Session circuit breaker active (2 losses in London_Open),{}
+2026-12-20T11:11:12.745385+00:00,2026-12-20 07:01:00-04:00,EURCAD,D-H1-5m,BUY,duplicate_open_setup,open_count=1 for INTRADAY BUY,{}
+2026-12-20T11:11:12.746685+00:00,2026-12-20 07:02:00-04:00,EURCAD,D-H1-5m,BUY,duplicate_open_setup,open_count=1 for INTRADAY BUY,{}
+2026-12-20T11:11:12.748493+00:00,2026-12-20 07:04:00-04:00,EURCAD,D-H1-5m,BUY,duplicate_open_setup,open_count=1 for INTRADAY BUY,{}
+2026-12-20T11:11:12.749694+00:00,2026-12-20 07:05:00-04:00,EURCAD,D-H1-5m,BUY,duplicate_open_setup,open_count=1 for INTRADAY BUY,{}
+2026-12-20T11:11:12.750907+00:00,2026-12-20 07:06:00-04:00,EURCAD,D-H1-5m,BUY,duplicate_open_setup,open_count=1 for INTRADAY BUY,{}
+2026-12-20T11:11:12.752709+00:00,2026-12-20 07:08:00-04:00,EURCAD,D-H1-5m,BUY,duplicate_open_setup,open_count=1 for INTRADAY BUY,{}
+2026-12-20T11:11:12.753875+00:00,2026-12-20 07:09:00-04:00,EURCAD,D-H1-5m,BUY,duplicate_open_setup,open_count=1 for INTRADAY BUY,{}
