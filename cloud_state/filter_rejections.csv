@@ -2074,3 +2074,8 @@ logged_utc,bar_ts_utc,symbol,cascade,direction,reason_code,detail,meta_json
 2026-12-20T07:51:08.698729+00:00,2026-12-20 03:42:00-04:00,EURCAD,D-H1-5m,BUY,circuit_breaker,Session circuit breaker active (2 losses in London_Open),{}
 2026-12-20T07:51:08.701640+00:00,2026-12-20 03:46:00-04:00,EURCAD,D-H1-5m,BUY,circuit_breaker,Session circuit breaker active (2 losses in London_Open),{}
 2026-12-20T07:51:08.703645+00:00,2026-12-20 03:47:00-04:00,EURCAD,D-H1-5m,BUY,circuit_breaker,Session circuit breaker active (2 losses in London_Open),{}
+2026-12-20T08:01:14.022212+00:00,2026-12-20 03:51:00-04:00,EURCAD,D-H1-5m,BUY,circuit_breaker,Session circuit breaker active (2 losses in London_Open),{}
+2026-12-20T08:01:14.025307+00:00,2026-12-20 03:53:00-04:00,EURCAD,D-H1-5m,BUY,circuit_breaker,Session circuit breaker active (2 losses in London_Open),{}
+2026-12-20T08:01:14.028187+00:00,2026-12-20 03:55:00-04:00,EURCAD,D-H1-5m,BUY,circuit_breaker,Session circuit breaker active (2 losses in London_Open),{}
+2026-12-20T08:01:14.030659+00:00,2026-12-20 03:56:00-04:00,EURCAD,D-H1-5m,BUY,circuit_breaker,Session circuit breaker active (2 losses in London_Open),{}
+2026-12-20T08:01:14.033901+00:00,2026-12-20 03:59:00-04:00,EURCAD,D-H1-5m,BUY,circuit_breaker,Session circuit breaker active (2 losses in London_Open),{}
