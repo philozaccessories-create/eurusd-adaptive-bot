@@ -2052,3 +2052,7 @@ logged_utc,bar_ts_utc,symbol,cascade,direction,reason_code,detail,meta_json
 2026-12-19T15:30:51.368007+00:00,2026-12-19 11:24:00-04:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
 2026-12-19T15:30:51.369961+00:00,2026-12-19 11:26:00-04:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
 2026-12-20T06:11:26.816552+00:00,2026-12-20 02:05:00-04:00,EURCAD,D-H1-5m,BUY,duplicate_open_setup,open_count=1 for INTRADAY BUY,{}
+2026-12-20T06:21:21.281919+00:00,2026-12-20 02:11:00-04:00,EURCAD,D-H1-5m,BUY,duplicate_open_setup,open_count=1 for INTRADAY BUY,{}
+2026-12-20T06:21:21.283795+00:00,2026-12-20 02:13:00-04:00,EURCAD,D-H1-5m,BUY,duplicate_open_setup,open_count=1 for INTRADAY BUY,{}
+2026-12-20T06:21:21.285623+00:00,2026-12-20 02:15:00-04:00,EURCAD,D-H1-5m,BUY,duplicate_open_setup,open_count=1 for INTRADAY BUY,{}
+2026-12-20T06:21:21.288011+00:00,2026-12-20 02:18:00-04:00,EURCAD,D-H1-5m,BUY,duplicate_open_setup,open_count=1 for INTRADAY BUY,{}
