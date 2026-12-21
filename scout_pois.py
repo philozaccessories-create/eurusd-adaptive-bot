@@ -106,6 +106,12 @@ def run_harmonized_scout_cycle(
     harmonizer_state_path: str = "cloud_state/spread_harmonizer.json",
 ) -> dict:
     """Scout via yfinance with harmonized spread buffer; confirm via Twelve Data only on match."""
+    try:
+        import entry_watch
+        entry_watch.check(send_telegram_fn)
+    except Exception as exc:
+        print(f"[ENTRY WATCH WARN] {exc}")
+
     cached = load_cached_pois(poi_cache_path)
     if not cached:
         return {"ok": True, "matched_pairs": [], "td_credits_used": 0, "reason": "no_cached_pois"}
