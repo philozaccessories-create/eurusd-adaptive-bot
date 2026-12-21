@@ -2199,3 +2199,5 @@ logged_utc,bar_ts_utc,symbol,cascade,direction,reason_code,detail,meta_json
 2026-12-21T15:00:47.264745+00:00,2026-12-21 09:52:00-05:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
 2026-12-21T15:00:47.267198+00:00,2026-12-21 09:53:00-05:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
 2026-12-21T15:00:47.269632+00:00,2026-12-21 09:54:00-05:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-21T16:21:09.859135+00:00,2026-12-21 11:19:00-05:00,EURCAD,D-H1-5m,SELL,circuit_breaker,Daily circuit breaker active (4 SL hits today),{}
+2026-12-21T16:21:09.861384+00:00,2026-12-21 11:21:08-05:00,EURCAD,D-H1-5m,SELL,circuit_breaker,Daily circuit breaker active (4 SL hits today),{}
