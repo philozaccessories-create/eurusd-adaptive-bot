@@ -2139,3 +2139,4 @@ logged_utc,bar_ts_utc,symbol,cascade,direction,reason_code,detail,meta_json
 2026-12-21T08:31:01.484008+00:00,2026-12-21 03:26:00-05:00,AUDJPY,D-H1-5m,BUY,circuit_breaker,Post-SL 45m cooldown active (28m remaining),{}
 2026-12-21T08:31:01.487552+00:00,2026-12-21 03:27:00-05:00,AUDJPY,D-H1-5m,BUY,circuit_breaker,Post-SL 45m cooldown active (27m remaining),{}
 2026-12-21T08:31:01.491565+00:00,2026-12-21 03:29:00-05:00,AUDJPY,D-H1-5m,BUY,circuit_breaker,Post-SL 45m cooldown active (25m remaining),{}
+2026-12-21T08:41:15.400441+00:00,2026-12-21 03:35:00-05:00,EURAUD,D-H1-5m,SELL,duplicate_open_setup,open_count=1 for INTRADAY SELL,{}
