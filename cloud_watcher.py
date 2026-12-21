@@ -1874,11 +1874,8 @@ def run_independent_three_tier_alerts(
     t1a_hi = TIER1A_MAX_ATR_PCT * atr_pips
 
     latest_ts = aligned.index[-1]
-    sess_key = (
-        str(lmap.get("session_key") or lmap.get("session_window") or lmap.get("timestamp_est") or latest_ts)
-        if isinstance(lmap, dict)
-        else str(latest_ts)
-    )
+    # one alert per pair, tier and zone per trading day (rolls over at 17:00 New York)
+    sess_key = (latest_ts + pd.Timedelta(hours=7)).strftime("%Y-%m-%d")
 
     st_path = Path(state_file)
     st_path.parent.mkdir(parents=True, exist_ok=True)
