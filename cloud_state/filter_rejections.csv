@@ -2175,3 +2175,10 @@ logged_utc,bar_ts_utc,symbol,cascade,direction,reason_code,detail,meta_json
 2026-12-21T12:20:39.160958+00:00,2026-12-21 07:16:00-05:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
 2026-12-21T12:20:39.162946+00:00,2026-12-21 07:17:00-05:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
 2026-12-21T12:20:39.165424+00:00,2026-12-21 07:19:00-05:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-21T12:30:44.540653+00:00,2026-12-21 07:22:00-05:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-21T12:30:44.543410+00:00,2026-12-21 07:23:00-05:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-21T12:30:44.546752+00:00,2026-12-21 07:25:00-05:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-21T12:30:44.550226+00:00,2026-12-21 07:27:00-05:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-21T12:30:44.552892+00:00,2026-12-21 07:28:00-05:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-21T12:30:44.556277+00:00,2026-12-21 07:30:43-05:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-21T12:30:53.498412+00:00,2026-12-21 07:23:00-05:00,USDCHF,D-H1-5m,SELL,duplicate_open_setup,open_count=1 for INTRADAY SELL,{}
