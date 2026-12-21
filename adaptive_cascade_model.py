@@ -10,6 +10,7 @@ Institutional Fractal ICT/SMC Cascade Model:
 """
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
@@ -68,9 +69,21 @@ PAIR_SPECS: Dict[str, Dict[str, float]] = {
 }
 
 
+PAIR_SPECS["GBPJPY"] = dict(PAIR_SPECS["USDJPY"])
+PAIR_SPECS["AUDJPY"] = dict(PAIR_SPECS["USDJPY"])
+
+
+def drop_closed_market(df):
+    """Remove weekend quotes (Fri 17:00 to Sun 17:00 New York)."""
+    t = df.index.tz_convert("America/New_York")
+    d, h = t.dayofweek, t.hour
+    closed = (d == 5) | ((d == 4) & (h >= 17)) | ((d == 6) & (h < 17))
+    return df[~closed]
+
+
 def get_session_window(ts: pd.Timestamp) -> str:
     """Classify timestamp into NY EST killzones and session liquidity windows."""
-    ts_est = ts.tz_convert("Etc/GMT+4") if ts.tzinfo is not None else ts
+    ts_est = ts.tz_convert("America/New_York") if ts.tzinfo is not None else ts
     mins = ts_est.hour * 60 + ts_est.minute
     if 2 * 60 <= mins < 5 * 60:
         return "London_Open"
@@ -116,7 +129,7 @@ class AdaptiveCascadeModel:
     ):
         self.symbol = symbol.upper().replace("_", "").replace("/", "")
         self.spec = PAIR_SPECS.get(self.symbol, PAIR_SPECS["EURUSD"])
-        self.decimals = 2 if self.symbol in {"XAUUSD", "GBPJPY", "USDJPY"} or self.symbol.upper().endswith("JPY") else 5
+        self.decimals = 2 if self.symbol == "XAUUSD" else 3 if self.symbol.endswith("JPY") else 5
         self.min_rr = min_rr
         self.min_confidence = min_confidence
         self.enable_scalp = enable_scalp
@@ -231,12 +244,22 @@ class AdaptiveCascadeModel:
         df_m1: pd.DataFrame,
         partner_df: Optional[pd.DataFrame] = None,
         inverse_smt: bool = False,
+        history: Optional[pd.DataFrame] = None,
     ) -> pd.DataFrame:
         """Align 1m bars with completed (.shift(1)) HTF state, pullback windows & session pools."""
         df = df_m1.copy().sort_index()
         if df.index.tz is None:
             df.index = df.index.tz_localize("UTC")
-        df_est = df.tz_convert("Etc/GMT+4")
+        df_est = drop_closed_market(df).tz_convert("America/New_York")
+        ohlc_map = {"open": "first", "high": "max", "low": "min", "close": "last"}
+        hist_file = Path(__file__).resolve().parent / "cloud_state" / f"hist_{self.symbol}.csv"
+        if history is None and hist_file.exists():
+            history = pd.read_csv(hist_file, index_col=0)
+            history.index = pd.to_datetime(history.index, utc=True)
+        htf = df_est[list(ohlc_map)].resample("15min").agg(ohlc_map).dropna()
+        if history is not None and not history.empty and not htf.empty:
+            old = drop_closed_market(history.sort_index()).tz_convert("America/New_York")
+            htf = pd.concat([old[old.index < htf.index[0]][list(ohlc_map)], htf])
 
         f_1m = self._compute_tf_features(df_est, "1m", swing_lb=8)
         aligned = pd.concat([df_est, f_1m], axis=1)
@@ -254,7 +277,8 @@ class AdaptiveCascadeModel:
             ("1W", "W-FRI", 2),
         ]
         for prefix, rule, lb in tf_rules:
-            ohlc = df_est[["open", "high", "low", "close"]].resample(rule, label="left", closed="left").agg(
+            src = df_est if prefix == "5min" else htf
+            ohlc = src[["open", "high", "low", "close"]].resample(rule, label="left", closed="left").agg(
                 {"open": "first", "high": "max", "low": "min", "close": "last"}
             ).dropna()
             if len(ohlc) < 2:
@@ -262,29 +286,23 @@ class AdaptiveCascadeModel:
             feats = self._compute_tf_features(ohlc, prefix, swing_lb=lb).shift(1)
             aligned = pd.merge_asof(aligned, feats, left_index=True, right_index=True, direction="backward")
 
-        daily = df_est[["high", "low"]].resample("1D").agg({"high": "max", "low": "min"}).dropna().shift(1)
+        daily = htf[["high", "low"]].resample("1D").agg({"high": "max", "low": "min"}).dropna().shift(1)
         daily.columns = ["pdh", "pdl"]
         aligned = pd.merge_asof(aligned, daily, left_index=True, right_index=True, direction="backward")
 
-        weekly = df_est[["high", "low"]].resample("W-FRI").agg({"high": "max", "low": "min"}).dropna().shift(1)
+        weekly = htf[["high", "low"]].resample("W-FRI").agg({"high": "max", "low": "min"}).dropna().shift(1)
         weekly.columns = ["pwh", "pwl"]
         aligned = pd.merge_asof(aligned, weekly, left_index=True, right_index=True, direction="backward")
 
         aligned["session_win"] = [get_session_window(ts) for ts in aligned.index]
         aligned["trade_date"] = aligned.index.strftime("%Y-%m-%d")
 
-        for sess_key, col_prefix in [("Asian", "asian"), ("London_Open", "london"), ("NY_Open", "ny")]:
-            sess_bars = aligned[aligned["session_win"] == sess_key]
-            if not sess_bars.empty:
-                sess_hl = sess_bars.groupby("trade_date").agg(
-                    **{f"{col_prefix}_high": ("high", "max"), f"{col_prefix}_low": ("low", "min")}
-                )
-                aligned = aligned.join(sess_hl, on="trade_date")
-                aligned[f"{col_prefix}_high"] = aligned[f"{col_prefix}_high"].ffill()
-                aligned[f"{col_prefix}_low"] = aligned[f"{col_prefix}_low"].ffill()
-            else:
-                aligned[f"{col_prefix}_high"] = aligned["pdh"]
-                aligned[f"{col_prefix}_low"] = aligned["pdl"]
+        day = (aligned.index + pd.Timedelta(hours=7)).strftime("%Y-%m-%d")
+        for sess_key, col in [("Asian", "asian"), ("London_Open", "london"), ("NY_Open", "ny")]:
+            in_sess = aligned["session_win"] == sess_key
+            for side, fn, prior in (("high", "cummax", "pdh"), ("low", "cummin", "pdl")):
+                seen = getattr(aligned[side].where(in_sess).groupby(day), fn)()
+                aligned[f"{col}_{side}"] = seen.ffill().fillna(aligned[prior])
 
         if "asian_high" in aligned.columns and "asian_low" in aligned.columns:
             prev_low = aligned["low"].shift(1)
@@ -309,7 +327,7 @@ class AdaptiveCascadeModel:
             p_df = partner_df.copy().sort_index()
             if p_df.index.tz is None:
                 p_df.index = p_df.index.tz_localize("UTC")
-            p_est = p_df.tz_convert("Etc/GMT+4")[["high", "low", "close"]].reindex(aligned.index, method="ffill")
+            p_est = p_df.tz_convert("America/New_York")[["high", "low", "close"]].reindex(aligned.index, method="ffill")
 
             ret_a = aligned["close"].pct_change()
             ret_b = p_est["close"].pct_change()
@@ -679,9 +697,9 @@ def get_broad_sessions_utc4(ts: pd.Timestamp) -> list[str]:
     """Return active broad London/NY session names (UTC-4) for a timestamp."""
     t = pd.Timestamp(ts)
     if t.tzinfo is None:
-        t = t.tz_localize("Etc/GMT+4")
+        t = t.tz_localize("America/New_York")
     else:
-        t = t.tz_convert("Etc/GMT+4")
+        t = t.tz_convert("America/New_York")
     minutes = t.hour * 60 + t.minute
     active = []
     for name, (start_h, end_h) in BROAD_SESSION_WINDOWS_UTC4.items():
@@ -1040,5 +1058,460 @@ def extract_pd_array_candidates(aligned: "pd.DataFrame", lmap: object, current_p
     candidates.sort(key=lambda c: c["pips_dist"])
     return candidates
 
-import base64 as _b64
-exec(_b64.b64decode("CiMgLS0tIENPUlJFQ1RJVkUgMy1USUVSIEVOR0lORSAoMTAtUE9JICsgV0lMREVSIEFUUjE0ICsgQ09ORklERU5DRSArIFRQMSBBTlRJLUNIQVNFKSAtLS0KaW1wb3J0IGpzb24gYXMgX2pzb24KCkNPUlJFQ1RJVkVfUERfVFlQRVMgPSAoCiAgICAiT0IiLAogICAgIkZWRyIsCiAgICAiSUZWRyIsCiAgICAiQlJFQUtFUiIsCiAgICAiTUlUSUdBVElPTiIsCiAgICAiUkVKRUNUSU9OIiwKICAgICJQUk9QVUxTSU9OIiwKICAgICJMSVFVSURJVFlfVk9JRCIsCiAgICAiT0xEX0hJR0hfTE9XIiwKICAgICJPUEVOSU5HX0dBUCIsCikKCkNPUlJFQ1RJVkVfQkFTRV9QUklPUlMgPSB7CiAgICAiT0IiOiAwLjUwLAogICAgIkJSRUFLRVIiOiAwLjUwLAogICAgIlBST1BVTFNJT04iOiAwLjUwLAogICAgIk9MRF9ISUdIX0xPVyI6IDAuNTAsCiAgICAiRlZHIjogMC40NSwKICAgICJJRlZHIjogMC40NSwKICAgICJNSVRJR0FUSU9OIjogMC40NSwKICAgICJSRUpFQ1RJT04iOiAwLjQ1LAogICAgIk9QRU5JTkdfR0FQIjogMC40NSwKICAgICJMSVFVSURJVFlfVk9JRCI6IDAuNDAsCn0KClRJRVIxQV9NSU5fQVRSX1BDVCA9IDAuMTUKVElFUjFBX01BWF9BVFJfUENUID0gMC4yNQpUSUVSMUJfQ09ORl9USFJFU0hPTEQgPSAwLjYwClRJRVIxQl9NSU5fQk9OVVNFUyA9IDIKCgpkZWYgY29ycmVjdGl2ZV9waXBfc2l6ZShzeW1ib2w6IHN0cikgLT4gZmxvYXQ6CiAgICBzeW0gPSBzdHIoc3ltYm9sKS51cHBlcigpCiAgICBpZiBzeW0gPT0gIlVTREpQWSI6CiAgICAgICAgcmV0dXJuIDAuMDEKICAgIHNwZWNzID0gZ2xvYmFscygpLmdldCgiUEFJUl9TUEVDUyIpCiAgICBpZiBpc2luc3RhbmNlKHNwZWNzLCBkaWN0KSBhbmQgaXNpbnN0YW5jZShzcGVjcy5nZXQoc3ltKSwgZGljdCkgYW5kIHNwZWNzW3N5bV0uZ2V0KCJwaXBfc2l6ZSIpOgogICAgICAgIHJldHVybiBmbG9hdChzcGVjc1tzeW1dWyJwaXBfc2l6ZSJdKQogICAgaWYgc3ltID09ICJYQVVVU0QiOgogICAgICAgIHJldHVybiAwLjEwCiAgICByZXR1cm4gMC4wMSBpZiBzeW0uZW5kc3dpdGgoIkpQWSIpIGVsc2UgMC4wMDAxCgoKZGVmIGNvcnJlY3RpdmVfd2lsZGVyX2RhaWx5X2F0cigKICAgIGRmLAogICAgc3ltYm9sOiBzdHIgPSAiRVVSVVNEIiwKICAgIHBlcmlvZDogaW50ID0gMTQsCiAgICBoNF9hdHJfcHg6IGZsb2F0IHwgTm9uZSA9IE5vbmUsCiAgICBoMV9hdHJfcHg6IGZsb2F0IHwgTm9uZSA9IE5vbmUsCiAgICBzdGF0aWNfZGFpbHlfcGlwczogZmxvYXQgfCBOb25lID0gTm9uZSwKKSAtPiB0dXBsZVtmbG9hdCwgc3RyXToKICAgICIiIjYtc3RlcCBXaWxkZXIgRGFpbHkgQVRSKDE0KSBvbiBjb21wbGV0ZWQgRDEgYmFycyAoNXBtIE5ZIC8gVVRDLTQgcm9sbG92ZXIpLiIiIgogICAgaW1wb3J0IG51bXB5IGFzIG5wCiAgICBpbXBvcnQgcGFuZGFzIGFzIHBkCgogICAgc3ltID0gc3RyKHN5bWJvbCkudXBwZXIoKQogICAgaWYgc3ltID09ICJVU0RKUFkiOgogICAgICAgIHJldHVybiAwLjAsICJFWENMVURFRF9VU0RKUFkiCgogICAgcGlwID0gY29ycmVjdGl2ZV9waXBfc2l6ZShzeW0pCiAgICBpZiBkZiBpcyBub3QgTm9uZSBhbmQgbm90IGdldGF0dHIoZGYsICJlbXB0eSIsIFRydWUpIGFuZCBhbGwoYyBpbiBkZi5jb2x1bW5zIGZvciBjIGluICgiaGlnaCIsICJsb3ciLCAiY2xvc2UiKSk6CiAgICAgICAgd29yayA9IGRmLmNvcHkoKQogICAgICAgIGlmIG5vdCBpc2luc3RhbmNlKHdvcmsuaW5kZXgsIHBkLkRhdGV0aW1lSW5kZXgpOgogICAgICAgICAgICB3b3JrLmluZGV4ID0gcGQudG9fZGF0ZXRpbWUod29yay5pbmRleCwgZXJyb3JzPSJjb2VyY2UiKQogICAgICAgICAgICB3b3JrID0gd29ya1t3b3JrLmluZGV4Lm5vdG5hKCldCiAgICAgICAgaWYgbm90IHdvcmsuZW1wdHk6CiAgICAgICAgICAgIGlkeCA9IHdvcmsuaW5kZXgKICAgICAgICAgICAgaWYgaWR4LnR6IGlzIE5vbmU6CiAgICAgICAgICAgICAgICBpZHggPSBpZHgudHpfbG9jYWxpemUoIlVUQyIpCiAgICAgICAgICAgIG55X2lkeCA9IGlkeC50el9jb252ZXJ0KCJBbWVyaWNhL05ld19Zb3JrIikKICAgICAgICAgICAgcmRheSA9IChueV9pZHggLSBwZC5UaW1lZGVsdGEoaG91cnM9MTcpKS5ub3JtYWxpemUoKQogICAgICAgICAgICBjdXJfcmRheSA9IChwZC5UaW1lc3RhbXAubm93KHR6PSJBbWVyaWNhL05ld19Zb3JrIikgLSBwZC5UaW1lZGVsdGEoaG91cnM9MTcpKS5ub3JtYWxpemUoKQogICAgICAgICAgICB3b3JrID0gd29yay5hc3NpZ24oX3JkYXk9cmRheSkKICAgICAgICAgICAgY29tcGxldGVkID0gd29ya1t3b3JrWyJfcmRheSJdIDwgY3VyX3JkYXldCiAgICAgICAgICAgIGRhaWx5ID0gY29tcGxldGVkLmdyb3VwYnkoIl9yZGF5Iiwgc29ydD1UcnVlKS5hZ2coCiAgICAgICAgICAgICAgICBoaWdoPSgiaGlnaCIsICJtYXgiKSwKICAgICAgICAgICAgICAgIGxvdz0oImxvdyIsICJtaW4iKSwKICAgICAgICAgICAgICAgIGNsb3NlPSgiY2xvc2UiLCAibGFzdCIpLAogICAgICAgICAgICApLmRyb3BuYSgpCgogICAgICAgICAgICBpZiBsZW4oZGFpbHkpID49IDI6CiAgICAgICAgICAgICAgICBwcmV2X2MgPSBkYWlseVsiY2xvc2UiXS5zaGlmdCgxKQogICAgICAgICAgICAgICAgdHIgPSBwZC5jb25jYXQoWwogICAgICAgICAgICAgICAgICAgIGRhaWx5WyJoaWdoIl0gLSBkYWlseVsibG93Il0sCiAgICAgICAgICAgICAgICAgICAgKGRhaWx5WyJoaWdoIl0gLSBwcmV2X2MpLmFicygpLAogICAgICAgICAgICAgICAgICAgIChkYWlseVsibG93Il0gLSBwcmV2X2MpLmFicygpLAogICAgICAgICAgICAgICAgXSwgYXhpcz0xKS5tYXgoYXhpcz0xKS5kcm9wbmEoKQoKICAgICAgICAgICAgICAgIG1lZF8yMCA9IGZsb2F0KHRyLnRhaWwoMjApLm1lZGlhbigpKSBpZiBsZW4odHIpID49IDUgZWxzZSBmbG9hdCh0ci5tZWRpYW4oKSkKICAgICAgICAgICAgICAgIGlmIG1lZF8yMCA+IDA6CiAgICAgICAgICAgICAgICAgICAgdHJfY2xlYW4gPSB0clt0ciA+PSAwLjE1ICogbWVkXzIwXQogICAgICAgICAgICAgICAgZWxzZToKICAgICAgICAgICAgICAgICAgICB0cl9jbGVhbiA9IHRyCgogICAgICAgICAgICAgICAgaWYgbGVuKHRyX2NsZWFuKSA+PSBwZXJpb2Q6CiAgICAgICAgICAgICAgICAgICAgcm1hID0gdHJfY2xlYW4uZXdtKGFscGhhPTEuMCAvIHBlcmlvZCwgYWRqdXN0PUZhbHNlKS5tZWFuKCkKICAgICAgICAgICAgICAgICAgICB2YWwgPSBmbG9hdChybWEuaWxvY1stMV0pCiAgICAgICAgICAgICAgICAgICAgaWYgbnAuaXNmaW5pdGUodmFsKSBhbmQgdmFsID4gMDoKICAgICAgICAgICAgICAgICAgICAgICAgaWYgbWVkXzIwID4gMCBhbmQgYWJzKHZhbCAtIG1lZF8yMCkgLyBtZWRfMjAgPiAwLjUwOgogICAgICAgICAgICAgICAgICAgICAgICAgICAgcmV0dXJuIGZsb2F0KG1lZF8yMCksICJEMV9XSUxERVJfQVRSMTRfQ0xBTVBFRCIKICAgICAgICAgICAgICAgICAgICAgICAgcmV0dXJuIHZhbCwgIkQxX1dJTERFUl9BVFIxNCIKICAgICAgICAgICAgICAgIGVsaWYgbGVuKHRyX2NsZWFuKSA+PSA1OgogICAgICAgICAgICAgICAgICAgIHZhbCA9IGZsb2F0KHRyX2NsZWFuLm1lYW4oKSkKICAgICAgICAgICAgICAgICAgICBpZiBucC5pc2Zpbml0ZSh2YWwpIGFuZCB2YWwgPiAwOgogICAgICAgICAgICAgICAgICAgICAgICByZXR1cm4gdmFsLCBmIkQxX1NJTVBMRV9UUl97bGVuKHRyX2NsZWFuKX0iCgogICAgaWYgaDRfYXRyX3B4IGlzIG5vdCBOb25lIGFuZCBmbG9hdChoNF9hdHJfcHgpID4gMDoKICAgICAgICByZXR1cm4gZmxvYXQoaDRfYXRyX3B4KSAqIDIuNSwgIlBST1hZX0g0X0FUUl9YMl81IgogICAgaWYgaDFfYXRyX3B4IGlzIG5vdCBOb25lIGFuZCBmbG9hdChoMV9hdHJfcHgpID4gMDoKICAgICAgICByZXR1cm4gZmxvYXQoaDFfYXRyX3B4KSAqIDUuMCwgIlBST1hZX0gxX0FUUl9YNV8wIgogICAgaWYgc3RhdGljX2RhaWx5X3BpcHMgaXMgbm90IE5vbmUgYW5kIGZsb2F0KHN0YXRpY19kYWlseV9waXBzKSA+IDA6CiAgICAgICAgcmV0dXJuIGZsb2F0KHN0YXRpY19kYWlseV9waXBzKSAqIHBpcCwgIlNUQVRJQ19NT05USExZX0ZBTExCQUNLIgogICAgcmV0dXJuIDAuMCwgIk5PVF9SRUFEWSIKCgpkZWYgc2NvcmVfcG9pX2NhbmRpZGF0ZSgKICAgIHBvaV90eXBlOiBzdHIsCiAgICBmZWF0dXJlczogZGljdCB8IE5vbmUgPSBOb25lLAogICAgZXhwbGljaXRfc2NvcmU6IGZsb2F0IHwgTm9uZSA9IE5vbmUsCiAgICBwYXJlbnRfZnZnX3Njb3JlOiBmbG9hdCB8IE5vbmUgPSBOb25lLAopIC0+IHR1cGxlW2Zsb2F0LCBpbnQsIHN0cl06CiAgICAiIiJDb21wdXRlIGNvbmZpZGVuY2Ugc2NvcmUgaW4gWzAuMCwgMS4wXSwgYm9udXNfY291bnQsIGFuZCBzb3VyY2UgdGFnICgnZXhwbGljaXQnIG9yICdkZXJpdmVkJykuIiIiCiAgICBwdHlwZSA9IHN0cihwb2lfdHlwZSkudXBwZXIoKQogICAgaWYgcHR5cGUgbm90IGluIENPUlJFQ1RJVkVfUERfVFlQRVM6CiAgICAgICAgcHR5cGUgPSAiRlZHIgoKICAgIGlmIGV4cGxpY2l0X3Njb3JlIGlzIG5vdCBOb25lOgogICAgICAgIHRyeToKICAgICAgICAgICAgc2MgPSBtYXgoMC4wLCBtaW4oMS4wLCBmbG9hdChleHBsaWNpdF9zY29yZSkpKQogICAgICAgICAgICByZXR1cm4gc2MsIDIsICJleHBsaWNpdCIKICAgICAgICBleGNlcHQgKFR5cGVFcnJvciwgVmFsdWVFcnJvcik6CiAgICAgICAgICAgIHBhc3MKCiAgICBmZWF0ID0gZmVhdHVyZXMgaWYgaXNpbnN0YW5jZShmZWF0dXJlcywgZGljdCkgZWxzZSB7fQogICAgaWYgcHR5cGUgPT0gIkZWRyIgYW5kIGJvb2woZmVhdC5nZXQoImlzX2NlIiwgRmFsc2UpKSBhbmQgcGFyZW50X2Z2Z19zY29yZSBpcyBub3QgTm9uZToKICAgICAgICB0cnk6CiAgICAgICAgICAgIHNjID0gbWF4KDAuMCwgbWluKDEuMCwgZmxvYXQocGFyZW50X2Z2Z19zY29yZSkpKQogICAgICAgICAgICByZXR1cm4gc2MsIGludChmZWF0LmdldCgiYm9udXNfY291bnQiLCAyKSksICJkZXJpdmVkX2NlX3BhcmVudCIKICAgICAgICBleGNlcHQgKFR5cGVFcnJvciwgVmFsdWVFcnJvcik6CiAgICAgICAgICAgIHBhc3MKCiAgICBiYXNlID0gQ09SUkVDVElWRV9CQVNFX1BSSU9SUy5nZXQocHR5cGUsIDAuNDUpCgogICAgYm9udXNfcnVsZXMgPSBbCiAgICAgICAgKCJodGZfYWxpZ25lZCIsIDAuMTApLAogICAgICAgICgiaW5fcGRfc2lkZSIsIDAuMDcpLAogICAgICAgICgiZGlzcGxhY2VtZW50XzFfNXgiLCAwLjA4KSwKICAgICAgICAoImxpcXVpZGl0eV9zd2VlcCIsIDAuMDgpLAogICAgICAgICgiZnJlc2hfdW50b3VjaGVkIiwgMC4wNyksCiAgICAgICAgKCJwb2lfb3ZlcmxhcCIsIDAuMDgpLAogICAgICAgICgiYWN0aXZlX3Nlc3Npb24iLCAwLjAzKSwKICAgICAgICAoInpvbmVfaGVpZ2h0X29rIiwgMC4wNCksCiAgICBdCiAgICBib251c2VzID0gMC4wCiAgICBib251c19jb3VudCA9IDAKICAgIGZvciBrZXksIHB0cyBpbiBib251c19ydWxlczoKICAgICAgICBpZiBib29sKGZlYXQuZ2V0KGtleSwgRmFsc2UpKToKICAgICAgICAgICAgYm9udXNlcyArPSBwdHMKICAgICAgICAgICAgYm9udXNfY291bnQgKz0gMQogICAgYm9udXNlcyA9IG1pbihib251c2VzLCAwLjM1KQoKICAgIHBlbmFsdGllcyA9IDAuMAogICAgaWYgYm9vbChmZWF0LmdldCgiY291bnRlcl9odGYiLCBGYWxzZSkpOgogICAgICAgIHBlbmFsdGllcyArPSAwLjEwCiAgICB0b3VjaGVzID0gaW50KGZlYXQuZ2V0KCJwcmlvcl90b3VjaGVzIiwgMCkgb3IgMCkKICAgIGlmIHRvdWNoZXMgPiAwOgogICAgICAgIHBlbmFsdGllcyArPSBtaW4oMC4xNiwgMC4wOCAqIHRvdWNoZXMpCiAgICBhZ2VfZGF5cyA9IGZsb2F0KGZlYXQuZ2V0KCJhZ2VfZGF5cyIsIDAuMCkgb3IgMC4wKQogICAgaWYgYWdlX2RheXMgPiAwOgogICAgICAgIHBlbmFsdGllcyArPSBtaW4oMC4xMCwgMC4wMSAqIGFnZV9kYXlzKQogICAgaWYgYm9vbChmZWF0LmdldCgiYmFkX3pvbmVfd2lkdGgiLCBGYWxzZSkpOgogICAgICAgIHBlbmFsdGllcyArPSAwLjA2CiAgICBpZiBib29sKGZlYXQuZ2V0KCJuZWFyX3JlZF9uZXdzIiwgRmFsc2UpKToKICAgICAgICBwZW5hbHRpZXMgKz0gMC4wNQogICAgaWYgYm9vbChmZWF0LmdldCgicmFuZ2luZ19sb3dfYWR4IiwgRmFsc2UpKToKICAgICAgICBwZW5hbHRpZXMgKz0gMC4wOAoKICAgIHNjb3JlID0gbWF4KDAuMCwgbWluKDEuMCwgYmFzZSArIGJvbnVzZXMgLSBwZW5hbHRpZXMpKQogICAgcmV0dXJuIHNjb3JlLCBib251c19jb3VudCwgImRlcml2ZWQiCgoKZGVmIGV4dHJhY3RfdGVuX3BvaV9jYW5kaWRhdGVzKGFsaWduZWQsIGxtYXAsIGN1cnJlbnRfcHg6IGZsb2F0LCBzeW1ib2w6IHN0ciA9ICJFVVJVU0QiKSAtPiBsaXN0W2RpY3RdOgogICAgIiIiRXh0cmFjdCBub3JtYWxpemVkIGNhbmRpZGF0ZXMgYWNyb3NzIGFsbCAxMCBQRCBhcnJheSB0eXBlcyBzb3J0ZWQgYnkgcGlwcyBkaXN0YW5jZS4iIiIKICAgIGltcG9ydCBwYW5kYXMgYXMgcGQKCiAgICBzeW0gPSBzdHIoc3ltYm9sKS51cHBlcigpCiAgICBpZiBzeW0gPT0gIlVTREpQWSI6CiAgICAgICAgcmV0dXJuIFtdCgogICAgcGlwID0gY29ycmVjdGl2ZV9waXBfc2l6ZShzeW0pCiAgICB0cnk6CiAgICAgICAgY3VyID0gZmxvYXQoY3VycmVudF9weCkKICAgIGV4Y2VwdCAoVHlwZUVycm9yLCBWYWx1ZUVycm9yKToKICAgICAgICByZXR1cm4gW10KCiAgICBmbXQgPSAobGFtYmRhIHY6IGYie3Y6LjNmfSIpIGlmIHBpcCA+PSAwLjAxIGVsc2UgKGxhbWJkYSB2OiBmInt2Oi41Zn0iKQogICAgb3V0OiBsaXN0W2RpY3RdID0gW10KCiAgICBkZWYgX3B1c2gocHR5cGU6IHN0ciwgZGlyZWN0aW9uOiBzdHIsIGxvX3B4LCBoaV9weCwgZmVhdDogZGljdCB8IE5vbmUgPSBOb25lLCBleHBsaWNpdF9zYz1Ob25lLCBwYXJlbnRfc2M9Tm9uZSwgaXNfbGV2ZWw6IGJvb2wgPSBGYWxzZSk6CiAgICAgICAgdHJ5OgogICAgICAgICAgICBsbywgaGkgPSBmbG9hdChsb19weCksIGZsb2F0KGhpX3B4KQogICAgICAgIGV4Y2VwdCAoVHlwZUVycm9yLCBWYWx1ZUVycm9yKToKICAgICAgICAgICAgcmV0dXJuCiAgICAgICAgaWYgbG8gPiBoaToKICAgICAgICAgICAgbG8sIGhpID0gaGksIGxvCiAgICAgICAgY2UgPSAwLjUgKiAobG8gKyBoaSkKICAgICAgICBpZiBsbyA8PSBjdXIgPD0gaGk6CiAgICAgICAgICAgIGRpc3RfcGlwcyA9IDAuMAogICAgICAgIGVsaWYgY3VyIDwgbG86CiAgICAgICAgICAgIGRpc3RfcGlwcyA9IChsbyAtIGN1cikgLyBwaXAKICAgICAgICBlbHNlOgogICAgICAgICAgICBkaXN0X3BpcHMgPSAoY3VyIC0gaGkpIC8gcGlwCiAgICAgICAgc2MsIGJfY250LCBzcmNfdGFnID0gc2NvcmVfcG9pX2NhbmRpZGF0ZShwdHlwZSwgZmVhdCBvciB7fSwgZXhwbGljaXRfc2NvcmU9ZXhwbGljaXRfc2MsIHBhcmVudF9mdmdfc2NvcmU9cGFyZW50X3NjKQogICAgICAgIHpvbmVfdHh0ID0gZm10KGxvKSBpZiBpc19sZXZlbCBlbHNlIGYie2ZtdChsbyl9LXtmbXQoaGkpfSAoQ0Uge2ZtdChjZSl9KSIKICAgICAgICBvdXQuYXBwZW5kKHsKICAgICAgICAgICAgInBvaV90eXBlIjogcHR5cGUsCiAgICAgICAgICAgICJkaXJlY3Rpb24iOiBzdHIoZGlyZWN0aW9uKS51cHBlcigpLAogICAgICAgICAgICAibG93IjogbG8sCiAgICAgICAgICAgICJoaWdoIjogaGksCiAgICAgICAgICAgICJjZSI6IGNlLAogICAgICAgICAgICAiem9uZSI6IHpvbmVfdHh0LAogICAgICAgICAgICAicGlwc19kaXN0IjogZmxvYXQoZGlzdF9waXBzKSwKICAgICAgICAgICAgImNvbmZpZGVuY2UiOiBmbG9hdChzYyksCiAgICAgICAgICAgICJib251c19jb3VudCI6IGludChiX2NudCksCiAgICAgICAgICAgICJzY29yZV9zb3VyY2UiOiBzcmNfdGFnLAogICAgICAgIH0pCgogICAgcm93ID0gYWxpZ25lZC5pbG9jWy0xXSBpZiAoYWxpZ25lZCBpcyBub3QgTm9uZSBhbmQgbm90IGdldGF0dHIoYWxpZ25lZCwgImVtcHR5IiwgVHJ1ZSkpIGVsc2UgTm9uZQogICAgaHRmX3Byb2cgPSBzdHIocm93LmdldCgiMURfcHJvZ3JhbSIpIG9yIHJvdy5nZXQoIjRoX3Byb2dyYW0iKSBvciAiIikudXBwZXIoKSBpZiByb3cgaXMgbm90IE5vbmUgZWxzZSAiIgoKICAgIGlmIGlzaW5zdGFuY2UobG1hcCwgZGljdCk6CiAgICAgICAgZm9yIGsgaW4gKCJwb2lzIiwgInBvaV96b25lcyIsICJ6b25lcyIsICJrZXlfbGV2ZWxzIiwgImxldmVscyIsICJwZF9hcnJheXMiKToKICAgICAgICAgICAgYXJyID0gbG1hcC5nZXQoaykKICAgICAgICAgICAgaWYgaXNpbnN0YW5jZShhcnIsIGxpc3QpOgogICAgICAgICAgICAgICAgZm9yIGl0ZW0gaW4gYXJyOgogICAgICAgICAgICAgICAgICAgIGlmIG5vdCBpc2luc3RhbmNlKGl0ZW0sIGRpY3QpOgogICAgICAgICAgICAgICAgICAgICAgICBjb250aW51ZQogICAgICAgICAgICAgICAgICAgIHJhd190ID0gc3RyKGl0ZW0uZ2V0KCJwb2lfdHlwZSIpIG9yIGl0ZW0uZ2V0KCJ0eXBlIikgb3IgaXRlbS5nZXQoImtpbmQiKSBvciAiRlZHIikudXBwZXIoKQogICAgICAgICAgICAgICAgICAgIHB0eXBlID0gcmF3X3QgaWYgcmF3X3QgaW4gQ09SUkVDVElWRV9QRF9UWVBFUyBlbHNlICJGVkciCiAgICAgICAgICAgICAgICAgICAgZCA9IHN0cihpdGVtLmdldCgiZGlyZWN0aW9uIikgb3IgKCJTRUxMIiBpZiAiQkVBUiIgaW4gcmF3X3Qgb3IgIlNVUFBMWSIgaW4gcmF3X3QgZWxzZSAiQlVZIikpLnVwcGVyKCkKICAgICAgICAgICAgICAgICAgICBmZWF0ID0gaXRlbS5nZXQoImZlYXR1cmVzIikgaWYgaXNpbnN0YW5jZShpdGVtLmdldCgiZmVhdHVyZXMiKSwgZGljdCkgZWxzZSB7fQogICAgICAgICAgICAgICAgICAgIGlmICJodGZfYWxpZ25lZCIgbm90IGluIGZlYXQgYW5kIGh0Zl9wcm9nIGluICgiQlVZIiwgIlNFTEwiKToKICAgICAgICAgICAgICAgICAgICAgICAgZmVhdCA9IHsqKmZlYXQsICJodGZfYWxpZ25lZCI6IChkID09IGh0Zl9wcm9nKX0KICAgICAgICAgICAgICAgICAgICBpZiBpdGVtLmdldCgibG93IikgaXMgbm90IE5vbmUgYW5kIGl0ZW0uZ2V0KCJoaWdoIikgaXMgbm90IE5vbmU6CiAgICAgICAgICAgICAgICAgICAgICAgIF9wdXNoKHB0eXBlLCBkLCBpdGVtWyJsb3ciXSwgaXRlbVsiaGlnaCJdLCBmZWF0PWZlYXQsIGV4cGxpY2l0X3NjPWl0ZW0uZ2V0KCJjb25maWRlbmNlIikpCiAgICAgICAgICAgICAgICAgICAgZWxpZiBpdGVtLmdldCgibGV2ZWwiKSBpcyBub3QgTm9uZSBvciBpdGVtLmdldCgicHJpY2UiKSBpcyBub3QgTm9uZToKICAgICAgICAgICAgICAgICAgICAgICAgbHYgPSBpdGVtLmdldCgibGV2ZWwiKSBpZiBpdGVtLmdldCgibGV2ZWwiKSBpcyBub3QgTm9uZSBlbHNlIGl0ZW0uZ2V0KCJwcmljZSIpCiAgICAgICAgICAgICAgICAgICAgICAgIF9wdXNoKHB0eXBlLCBkLCBsdiwgbHYsIGZlYXQ9ZmVhdCwgZXhwbGljaXRfc2M9aXRlbS5nZXQoImNvbmZpZGVuY2UiKSwgaXNfbGV2ZWw9VHJ1ZSkKCiAgICAgICAgZm9yIHRmX3AgaW4gKCIxaCIsICIxRCIsICI0aCIpOgogICAgICAgICAgICBmb3Igc2lkZSwgZCBpbiAoKCJidWxsIiwgIkJVWSIpLCAoImJlYXIiLCAiU0VMTCIpKToKICAgICAgICAgICAgICAgIGxvX2MsIGhpX2MgPSBmInt0Zl9wfV97c2lkZX1fZnZnX2xvdyIsIGYie3RmX3B9X3tzaWRlfV9mdmdfaGlnaCIKICAgICAgICAgICAgICAgIGlmIHJvdyBpcyBub3QgTm9uZSBhbmQgbG9fYyBpbiByb3cgYW5kIGhpX2MgaW4gcm93IGFuZCBwZC5ub3RuYShyb3dbbG9fY10pIGFuZCBwZC5ub3RuYShyb3dbaGlfY10pOgogICAgICAgICAgICAgICAgICAgIGZfZmVhdCA9IHsiaHRmX2FsaWduZWQiOiAoaHRmX3Byb2cgPT0gZCksICJmcmVzaF91bnRvdWNoZWQiOiBUcnVlfQogICAgICAgICAgICAgICAgICAgIF9wdXNoKCJGVkciLCBkLCByb3dbbG9fY10sIHJvd1toaV9jXSwgZmVhdD1mX2ZlYXQpCiAgICAgICAgICAgICAgICAgICAgcGFyZW50X3NjLCBwYXJlbnRfYmMsIF8gPSBzY29yZV9wb2lfY2FuZGlkYXRlKCJGVkciLCBmX2ZlYXQpCiAgICAgICAgICAgICAgICAgICAgY2VfdmFsID0gMC41ICogKGZsb2F0KHJvd1tsb19jXSkgKyBmbG9hdChyb3dbaGlfY10pKQogICAgICAgICAgICAgICAgICAgIF9wdXNoKCJGVkciLCBkLCBjZV92YWwsIGNlX3ZhbCwgZmVhdD17KipmX2ZlYXQsICJpc19jZSI6IFRydWUsICJib251c19jb3VudCI6IHBhcmVudF9iY30sIHBhcmVudF9zYz1wYXJlbnRfc2MsIGlzX2xldmVsPVRydWUpCgogICAgICAgIGZvciBrZXksIGQgaW4gKCgicGRoIiwgIlNFTEwiKSwgKCJhc2lhbl9oaWdoIiwgIlNFTEwiKSwgKCJsb25kb25faGlnaCIsICJTRUxMIiksICgibnlfaGlnaCIsICJTRUxMIiksCiAgICAgICAgICAgICAgICAgICAgICgicGRsIiwgIkJVWSIpLCAoImFzaWFuX2xvdyIsICJCVVkiKSwgKCJsb25kb25fbG93IiwgIkJVWSIpLCAoIm55X2xvdyIsICJCVVkiKSk6CiAgICAgICAgICAgIHZhbCA9IGxtYXAuZ2V0KGtleSkKICAgICAgICAgICAgaWYgdmFsIGlzIG5vdCBOb25lIGFuZCBzdHIodmFsKS5sb3dlcigpICE9ICJub25lIjoKICAgICAgICAgICAgICAgIF9wdXNoKCJPTERfSElHSF9MT1ciLCBkLCB2YWwsIHZhbCwgZmVhdD17Imh0Zl9hbGlnbmVkIjogKGh0Zl9wcm9nID09IGQpfSwgaXNfbGV2ZWw9VHJ1ZSkKCiAgICBpZiByb3cgaXMgbm90IE5vbmUgYW5kIGFsbChjIGluIGFsaWduZWQuY29sdW1ucyBmb3IgYyBpbiAoIm9wZW4iLCAiaGlnaCIsICJsb3ciLCAiY2xvc2UiKSk6CiAgICAgICAgdGFpbCA9IGFsaWduZWQudGFpbCgzMCkKICAgICAgICBpZiBsZW4odGFpbCkgPj0gNDoKICAgICAgICAgICAgYl9wcmV2LCBiX2N1ciA9IHRhaWwuaWxvY1stMl0sIHRhaWwuaWxvY1stMV0KICAgICAgICAgICAgb3BfYywgaGlfYywgbG9fYywgY2xfYyA9IGZsb2F0KGJfY3VyWyJvcGVuIl0pLCBmbG9hdChiX2N1clsiaGlnaCJdKSwgZmxvYXQoYl9jdXJbImxvdyJdKSwgZmxvYXQoYl9jdXJbImNsb3NlIl0pCiAgICAgICAgICAgIG9wX3AsIGhpX3AsIGxvX3AsIGNsX3AgPSBmbG9hdChiX3ByZXZbIm9wZW4iXSksIGZsb2F0KGJfcHJldlsiaGlnaCJdKSwgZmxvYXQoYl9wcmV2WyJsb3ciXSksIGZsb2F0KGJfcHJldlsiY2xvc2UiXSkKICAgICAgICAgICAgcm5nX2MgPSBtYXgoaGlfYyAtIGxvX2MsIDFlLTkpCiAgICAgICAgICAgIGJvZHlfaGlfYywgYm9keV9sb19jID0gbWF4KG9wX2MsIGNsX2MpLCBtaW4ob3BfYywgY2xfYykKICAgICAgICAgICAgYm9keV9oaV9wLCBib2R5X2xvX3AgPSBtYXgob3BfcCwgY2xfcCksIG1pbihvcF9wLCBjbF9wKQoKICAgICAgICAgICAgaWYgY2xfYyA+IG9wX2MgYW5kIChjbF9jIC0gb3BfYykgPj0gNC4wICogcGlwIGFuZCBjbF9wIDwgb3BfcDoKICAgICAgICAgICAgICAgIF9wdXNoKCJPQiIsICJCVVkiLCBsb19wLCBoaV9wLCBmZWF0PXsiaHRmX2FsaWduZWQiOiAoaHRmX3Byb2cgPT0gIkJVWSIpLCAiZGlzcGxhY2VtZW50XzFfNXgiOiAoY2xfYyAtIG9wX2MpID49IDYuMCAqIHBpcH0pCiAgICAgICAgICAgIGVsaWYgY2xfYyA8IG9wX2MgYW5kIChvcF9jIC0gY2xfYykgPj0gNC4wICogcGlwIGFuZCBjbF9wID4gb3BfcDoKICAgICAgICAgICAgICAgIF9wdXNoKCJPQiIsICJTRUxMIiwgbG9fcCwgaGlfcCwgZmVhdD17Imh0Zl9hbGlnbmVkIjogKGh0Zl9wcm9nID09ICJTRUxMIiksICJkaXNwbGFjZW1lbnRfMV81eCI6IChvcF9jIC0gY2xfYykgPj0gNi4wICogcGlwfSkKCiAgICAgICAgICAgIGlmIChoaV9jIC0gYm9keV9oaV9jKSAvIHJuZ19jID49IDAuNTU6CiAgICAgICAgICAgICAgICBfcHVzaCgiUkVKRUNUSU9OIiwgIlNFTEwiLCBib2R5X2hpX2MsIGhpX2MsIGZlYXQ9eyJodGZfYWxpZ25lZCI6IChodGZfcHJvZyA9PSAiU0VMTCIpLCAibGlxdWlkaXR5X3N3ZWVwIjogVHJ1ZX0pCiAgICAgICAgICAgIGlmIChib2R5X2xvX2MgLSBsb19jKSAvIHJuZ19jID49IDAuNTU6CiAgICAgICAgICAgICAgICBfcHVzaCgiUkVKRUNUSU9OIiwgIkJVWSIsIGxvX2MsIGJvZHlfbG9fYywgZmVhdD17Imh0Zl9hbGlnbmVkIjogKGh0Zl9wcm9nID09ICJCVVkiKSwgImxpcXVpZGl0eV9zd2VlcCI6IFRydWV9KQoKICAgICAgICAgICAgaWYgYWJzKGNsX2MgLSBvcF9jKSA+PSA1LjAgKiBwaXA6CiAgICAgICAgICAgICAgICBkX3Byb3AgPSAiQlVZIiBpZiBjbF9jID4gb3BfYyBlbHNlICJTRUxMIgogICAgICAgICAgICAgICAgX3B1c2goIlBST1BVTFNJT04iLCBkX3Byb3AsIGxvX2MsIGhpX2MsIGZlYXQ9eyJodGZfYWxpZ25lZCI6IChodGZfcHJvZyA9PSBkX3Byb3ApLCAiZGlzcGxhY2VtZW50XzFfNXgiOiBUcnVlfSkKCiAgICAgICAgICAgIGlmIGJvZHlfbG9fYyA+IGJvZHlfaGlfcCArIDIuNSAqIHBpcDoKICAgICAgICAgICAgICAgIF9wdXNoKCJMSVFVSURJVFlfVk9JRCIsICJCVVkiLCBib2R5X2hpX3AsIGJvZHlfbG9fYywgZmVhdD17Imh0Zl9hbGlnbmVkIjogKGh0Zl9wcm9nID09ICJCVVkiKX0pCiAgICAgICAgICAgIGVsaWYgYm9keV9oaV9jIDwgYm9keV9sb19wIC0gMi41ICogcGlwOgogICAgICAgICAgICAgICAgX3B1c2goIkxJUVVJRElUWV9WT0lEIiwgIlNFTEwiLCBib2R5X2hpX2MsIGJvZHlfbG9fcCwgZmVhdD17Imh0Zl9hbGlnbmVkIjogKGh0Zl9wcm9nID09ICJTRUxMIil9KQoKICAgICAgICAgICAgbWlkX3AgPSAwLjUgKiAoaGlfcCArIGxvX3ApCiAgICAgICAgICAgIGlmIGFicyhjbF9jIC0gbWlkX3ApIDw9IDEuMiAqIHBpcDoKICAgICAgICAgICAgICAgIGRfbWl0ID0gIkJVWSIgaWYgY2xfYyA+PSBtaWRfcCBlbHNlICJTRUxMIgogICAgICAgICAgICAgICAgX3B1c2goIk1JVElHQVRJT04iLCBkX21pdCwgbG9fcCwgaGlfcCwgZmVhdD17Imh0Zl9hbGlnbmVkIjogKGh0Zl9wcm9nID09IGRfbWl0KX0pCgogICAgICAgICAgICBpZiBsZW4odGFpbCkgPj0gOToKICAgICAgICAgICAgICAgIHdfbG8gPSBmbG9hdCh0YWlsWyJsb3ciXS5pbG9jWy05Oi00XS5taW4oKSkKICAgICAgICAgICAgICAgIHdfaGkgPSBmbG9hdCh0YWlsWyJoaWdoIl0uaWxvY1stOTotNF0ubWF4KCkpCiAgICAgICAgICAgICAgICBpZiBjbF9jID4gd19oaSBhbmQgbG9fYyA8PSB3X2hpICsgMS41ICogcGlwOgogICAgICAgICAgICAgICAgICAgIF9wdXNoKCJCUkVBS0VSIiwgIkJVWSIsIHdfbG8sIHdfaGksIGZlYXQ9eyJodGZfYWxpZ25lZCI6IChodGZfcHJvZyA9PSAiQlVZIiksICJsaXF1aWRpdHlfc3dlZXAiOiBUcnVlfSkKICAgICAgICAgICAgICAgIGVsaWYgY2xfYyA8IHdfbG8gYW5kIGhpX2MgPj0gd19sbyAtIDEuNSAqIHBpcDoKICAgICAgICAgICAgICAgICAgICBfcHVzaCgiQlJFQUtFUiIsICJTRUxMIiwgd19sbywgd19oaSwgZmVhdD17Imh0Zl9hbGlnbmVkIjogKGh0Zl9wcm9nID09ICJTRUxMIiksICJsaXF1aWRpdHlfc3dlZXAiOiBUcnVlfSkKCiAgICAgICAgICAgICAgICBiMyA9IHRhaWwuaWxvY1stNF0KICAgICAgICAgICAgICAgIGlmIGZsb2F0KGIzWyJoaWdoIl0pIDwgbG9fcCBhbmQgY2xfYyA+IGZsb2F0KGIzWyJoaWdoIl0pOgogICAgICAgICAgICAgICAgICAgIF9wdXNoKCJJRlZHIiwgIkJVWSIsIGZsb2F0KGIzWyJoaWdoIl0pLCBsb19wLCBmZWF0PXsiaHRmX2FsaWduZWQiOiAoaHRmX3Byb2cgPT0gIkJVWSIpLCAiZGlzcGxhY2VtZW50XzFfNXgiOiBUcnVlfSkKICAgICAgICAgICAgICAgIGVsaWYgZmxvYXQoYjNbImxvdyJdKSA+IGhpX3AgYW5kIGNsX2MgPCBmbG9hdChiM1sibG93Il0pOgogICAgICAgICAgICAgICAgICAgIF9wdXNoKCJJRlZHIiwgIlNFTEwiLCBoaV9wLCBmbG9hdChiM1sibG93Il0pLCBmZWF0PXsiaHRmX2FsaWduZWQiOiAoaHRmX3Byb2cgPT0gIlNFTEwiKSwgImRpc3BsYWNlbWVudF8xXzV4IjogVHJ1ZX0pCgogICAgICAgICAgICBpZiBpc2luc3RhbmNlKHRhaWwuaW5kZXgsIHBkLkRhdGV0aW1lSW5kZXgpOgogICAgICAgICAgICAgICAgdF9wLCB0X2MgPSB0YWlsLmluZGV4Wy0yXSwgdGFpbC5pbmRleFstMV0KICAgICAgICAgICAgICAgIGlmIGhhc2F0dHIodF9jLCAiZGF0ZSIpIGFuZCB0X2MuZGF0ZSgpICE9IHRfcC5kYXRlKCkgYW5kIGFicyhvcF9jIC0gY2xfcCkgPj0gMS41ICogcGlwOgogICAgICAgICAgICAgICAgICAgIGRfZ2FwID0gIkJVWSIgaWYgb3BfYyA+PSBjbF9wIGVsc2UgIlNFTEwiCiAgICAgICAgICAgICAgICAgICAgX3B1c2goIk9QRU5JTkdfR0FQIiwgZF9nYXAsIGNsX3AsIG9wX2MsIGZlYXQ9eyJodGZfYWxpZ25lZCI6IChodGZfcHJvZyA9PSBkX2dhcCksICJmcmVzaF91bnRvdWNoZWQiOiBUcnVlfSkKCiAgICBvdXQuc29ydChrZXk9bGFtYmRhIGM6IGNbInBpcHNfZGlzdCJdKQogICAgcmV0dXJuIG91dAoKCmRlZiBhbnRpX2NoYXNlX3RwMV9pbnZhbGlkYXRlZChkaXJlY3Rpb246IHN0ciwgZW50cnlfcHJpY2U6IGZsb2F0LCB0cDFfcHJpY2U6IGZsb2F0LCBoaWdoc19hZnRlciwgbG93c19hZnRlcikgLT4gYm9vbDoKICAgICIiIlJldHVybiBUcnVlIGlmIHByaWNlIHJlYWNoZWQgVFAxIGJlZm9yZSBlbnRyeSB3YXMgZmlsbGVkLiIiIgogICAgdHJ5OgogICAgICAgIGVudHJ5LCB0cDEgPSBmbG9hdChlbnRyeV9wcmljZSksIGZsb2F0KHRwMV9wcmljZSkKICAgICAgICBoaV9zID0gW2Zsb2F0KHgpIGZvciB4IGluIChoaWdoc19hZnRlciBvciBbXSkgaWYgeCBpcyBub3QgTm9uZV0KICAgICAgICBsb19zID0gW2Zsb2F0KHgpIGZvciB4IGluIChsb3dzX2FmdGVyIG9yIFtdKSBpZiB4IGlzIG5vdCBOb25lXQogICAgZXhjZXB0IChUeXBlRXJyb3IsIFZhbHVlRXJyb3IpOgogICAgICAgIHJldHVybiBGYWxzZQogICAgZCA9IHN0cihkaXJlY3Rpb24pLnVwcGVyKCkKICAgIGlmIGQgPT0gIkJVWSI6CiAgICAgICAgcmV0dXJuIGJvb2woYW55KGggPj0gdHAxIGZvciBoIGluIGhpX3MpIGFuZCBub3QgYW55KGwgPD0gZW50cnkgZm9yIGwgaW4gbG9fcykpCiAgICBpZiBkID09ICJTRUxMIjoKICAgICAgICByZXR1cm4gYm9vbChhbnkobCA8PSB0cDEgZm9yIGwgaW4gbG9fcykgYW5kIG5vdCBhbnkoaCA+PSBlbnRyeSBmb3IgaCBpbiBoaV9zKSkKICAgIHJldHVybiBGYWxzZQoKCmRlZiBydW5faW5kZXBlbmRlbnRfdGhyZWVfdGllcl9hbGVydHMoCiAgICBzeW1ib2w6IHN0ciwKICAgIGFsaWduZWQsCiAgICBsbWFwOiBvYmplY3QsCiAgICBzZW5kX2ZuLAogICAgdGllcjJfY2FuZGlkYXRlOiBkaWN0IHwgTm9uZSA9IE5vbmUsCiAgICBzdGF0ZV9maWxlOiBzdHIgPSAiY2xvdWRfc3RhdGUvdGhyZWVfdGllcl9kZWR1cC5qc29uIiwKKSAtPiBkaWN0OgogICAgIiIiUnVuIFRpZXIgMUEgKDE1LTI1JSBEYWlseSBBVFIpLCBUaWVyIDFCICg+PTAuNjAgY29uZiB0YXApLCBhbmQgVGllciAyIChzaWduYWwtb25seSkgaW5kZXBlbmRlbnRseS4iIiIKICAgIHN5bSA9IHN0cihzeW1ib2wpLnVwcGVyKCkKICAgIGlmIHN5bSA9PSAiVVNESlBZIiBvciBhbGlnbmVkIGlzIE5vbmUgb3IgZ2V0YXR0cihhbGlnbmVkLCAiZW1wdHkiLCBUcnVlKToKICAgICAgICByZXR1cm4geyJvayI6IEZhbHNlLCAicmVhc29uIjogImV4Y2x1ZGVkX29yX2VtcHR5In0KCiAgICBjbG9zZV9jb2wgPSAiY2xvc2UiIGlmICJjbG9zZSIgaW4gYWxpZ25lZC5jb2x1bW5zIGVsc2UgKCJDbG9zZSIgaWYgIkNsb3NlIiBpbiBhbGlnbmVkLmNvbHVtbnMgZWxzZSBOb25lKQogICAgaWYgbm90IGNsb3NlX2NvbDoKICAgICAgICByZXR1cm4geyJvayI6IEZhbHNlLCAicmVhc29uIjogIm1pc3NpbmdfY2xvc2UifQoKICAgIGN1cl9weCA9IGZsb2F0KGFsaWduZWRbY2xvc2VfY29sXS5pbG9jWy0xXSkKICAgIHBpcCA9IGNvcnJlY3RpdmVfcGlwX3NpemUoc3ltKQogICAgZm10ID0gKGxhbWJkYSB2OiBmInt2Oi4zZn0iKSBpZiBwaXAgPj0gMC4wMSBlbHNlIChsYW1iZGEgdjogZiJ7djouNWZ9IikKCiAgICBhdHJfcHgsIGF0cl9zcmMgPSBjb3JyZWN0aXZlX3dpbGRlcl9kYWlseV9hdHIoYWxpZ25lZCwgc3ltYm9sPXN5bSkKICAgIGlmIGF0cl9weCA8PSAwOgogICAgICAgIHJldHVybiB7Im9rIjogRmFsc2UsICJyZWFzb24iOiBmImF0cl9ub3RfcmVhZHk6e2F0cl9zcmN9In0KCiAgICBhdHJfcGlwcyA9IGF0cl9weCAvIHBpcAogICAgdDFhX2xvID0gVElFUjFBX01JTl9BVFJfUENUICogYXRyX3BpcHMKICAgIHQxYV9oaSA9IFRJRVIxQV9NQVhfQVRSX1BDVCAqIGF0cl9waXBzCgogICAgbGF0ZXN0X3RzID0gYWxpZ25lZC5pbmRleFstMV0KICAgIHNlc3Nfa2V5ID0gKAogICAgICAgIHN0cihsbWFwLmdldCgic2Vzc2lvbl9rZXkiKSBvciBsbWFwLmdldCgic2Vzc2lvbl93aW5kb3ciKSBvciBsbWFwLmdldCgidGltZXN0YW1wX2VzdCIpIG9yIGxhdGVzdF90cykKICAgICAgICBpZiBpc2luc3RhbmNlKGxtYXAsIGRpY3QpCiAgICAgICAgZWxzZSBzdHIobGF0ZXN0X3RzKQogICAgKQoKICAgIHN0X3BhdGggPSBQYXRoKHN0YXRlX2ZpbGUpCiAgICBzdF9wYXRoLnBhcmVudC5ta2RpcihwYXJlbnRzPVRydWUsIGV4aXN0X29rPVRydWUpCiAgICB0cnk6CiAgICAgICAgZGVkdXBfa2V5cyA9IHNldChfanNvbi5sb2FkcyhzdF9wYXRoLnJlYWRfdGV4dChlbmNvZGluZz0idXRmLTgiKSkpIGlmIHN0X3BhdGguZXhpc3RzKCkgZWxzZSBzZXQoKQogICAgZXhjZXB0IEV4Y2VwdGlvbjoKICAgICAgICBkZWR1cF9rZXlzID0gc2V0KCkKCiAgICBjYW5kcyA9IGV4dHJhY3RfdGVuX3BvaV9jYW5kaWRhdGVzKGFsaWduZWQsIGxtYXAsIGN1cl9weCwgc3ltYm9sPXN5bSkKICAgIHNlbnQgPSB7InRpZXJfMWEiOiBGYWxzZSwgInRpZXJfMWIiOiBGYWxzZSwgInRpZXJfMiI6IEZhbHNlfQoKICAgIGlmIGNhbmRzOgogICAgICAgIG5lYXJlc3QgPSBjYW5kc1swXQogICAgICAgIGRpc3RfcCA9IGZsb2F0KG5lYXJlc3RbInBpcHNfZGlzdCJdKQogICAgICAgIGNvbmYgPSBmbG9hdChuZWFyZXN0WyJjb25maWRlbmNlIl0pCiAgICAgICAgYl9jbnQgPSBpbnQobmVhcmVzdFsiYm9udXNfY291bnQiXSkKCiAgICAgICAgaWYgdDFhX2xvIDw9IGRpc3RfcCA8PSB0MWFfaGk6CiAgICAgICAgICAgIGsxYSA9IGYie3N5bX18VElFUl8xQXx7bmVhcmVzdFsncG9pX3R5cGUnXX18e25lYXJlc3RbJ3pvbmUnXX18e3Nlc3Nfa2V5fSIKICAgICAgICAgICAgaWYgazFhIG5vdCBpbiBkZWR1cF9rZXlzOgogICAgICAgICAgICAgICAgbGluZXNfMWEgPSBbCiAgICAgICAgICAgICAgICAgICAgZiLwn5OhIDxiPlRJRVIgMUEgQVBQUk9BQ0ggKHtzeW19KTwvYj4iLAogICAgICAgICAgICAgICAgICAgIGYi4oCiIDxiPkRpciAvIFBPSTo8L2I+IHtuZWFyZXN0WydkaXJlY3Rpb24nXX0gfCA8Y29kZT57bmVhcmVzdFsncG9pX3R5cGUnXX08L2NvZGU+IiwKICAgICAgICAgICAgICAgICAgICBmIuKAoiA8Yj5ab25lOjwvYj4gPGNvZGU+e25lYXJlc3RbJ3pvbmUnXX08L2NvZGU+IiwKICAgICAgICAgICAgICAgICAgICBmIuKAoiA8Yj5EaXN0OjwvYj4ge2Rpc3RfcDouMWZ9cCAoMTXigJMyNSUgRGFpbHkgQVRSOiB7dDFhX2xvOi4xZn3igJN7dDFhX2hpOi4xZn1wIHwgQVRSMTQ9e2F0cl9waXBzOi4xZn1wIFt7YXRyX3NyY31dKSIsCiAgICAgICAgICAgICAgICAgICAgZiLigKIgPGI+U2NvcmU6PC9iPiB7Y29uZjouMmZ9IChTaWduYWwtT25seSkiLAogICAgICAgICAgICAgICAgXQogICAgICAgICAgICAgICAgbTFhID0gY2hyKDEwKS5qb2luKGxpbmVzXzFhKQogICAgICAgICAgICAgICAgaWYgY2FsbGFibGUoc2VuZF9mbikgYW5kIHNlbmRfZm4obTFhKToKICAgICAgICAgICAgICAgICAgICBkZWR1cF9rZXlzLmFkZChrMWEpCiAgICAgICAgICAgICAgICAgICAgc2VudFsidGllcl8xYSJdID0gVHJ1ZQoKICAgICAgICB0YXBfdG9sID0gMS4wIGlmIHBpcCA+PSAwLjAxIGVsc2UgMC41CiAgICAgICAgaWYgZGlzdF9wIDw9IHRhcF90b2wgYW5kIGNvbmYgPj0gVElFUjFCX0NPTkZfVEhSRVNIT0xEIGFuZCBiX2NudCA+PSBUSUVSMUJfTUlOX0JPTlVTRVM6CiAgICAgICAgICAgIGsxYiA9IGYie3N5bX18VElFUl8xQnx7bmVhcmVzdFsncG9pX3R5cGUnXX18e25lYXJlc3RbJ3pvbmUnXX18e3Nlc3Nfa2V5fSIKICAgICAgICAgICAgaWYgazFiIG5vdCBpbiBkZWR1cF9rZXlzOgogICAgICAgICAgICAgICAgbGluZXNfMWIgPSBbCiAgICAgICAgICAgICAgICAgICAgZiLwn46vIDxiPlRJRVIgMUIgUE9JIFRBUCAoe3N5bX0pPC9iPiIsCiAgICAgICAgICAgICAgICAgICAgZiLigKIgPGI+RGlyIC8gUE9JOjwvYj4ge25lYXJlc3RbJ2RpcmVjdGlvbiddfSB8IDxjb2RlPntuZWFyZXN0Wydwb2lfdHlwZSddfTwvY29kZT4iLAogICAgICAgICAgICAgICAgICAgIGYi4oCiIDxiPlpvbmU6PC9iPiA8Y29kZT57bmVhcmVzdFsnem9uZSddfTwvY29kZT4gfCA8Yj5TcG90OjwvYj4gPGNvZGU+e2ZtdChjdXJfcHgpfTwvY29kZT4iLAogICAgICAgICAgICAgICAgICAgIGYi4oCiIDxiPlNjb3JlOjwvYj4ge2NvbmY6LjJmfSAoR2F0ZSA+PSB7VElFUjFCX0NPTkZfVEhSRVNIT0xEOi4yZn0sIEJvbnVzZXM9e2JfY250fSB8IFNpZ25hbC1Pbmx5KSIsCiAgICAgICAgICAgICAgICBdCiAgICAgICAgICAgICAgICBtMWIgPSBjaHIoMTApLmpvaW4obGluZXNfMWIpCiAgICAgICAgICAgICAgICBpZiBjYWxsYWJsZShzZW5kX2ZuKSBhbmQgc2VuZF9mbihtMWIpOgogICAgICAgICAgICAgICAgICAgIGRlZHVwX2tleXMuYWRkKGsxYikKICAgICAgICAgICAgICAgICAgICBzZW50WyJ0aWVyXzFiIl0gPSBUcnVlCgogICAgaWYgaXNpbnN0YW5jZSh0aWVyMl9jYW5kaWRhdGUsIGRpY3QpOgogICAgICAgIHQyX2RpciA9IHN0cih0aWVyMl9jYW5kaWRhdGUuZ2V0KCJkaXJlY3Rpb24iLCAiIikpLnVwcGVyKCkKICAgICAgICB0Ml9lbnRyeSA9IHRpZXIyX2NhbmRpZGF0ZS5nZXQoImVudHJ5IikKICAgICAgICB0Ml90cDEgPSB0aWVyMl9jYW5kaWRhdGUuZ2V0KCJ0cDEiKQogICAgICAgIHQyX3NsID0gdGllcjJfY2FuZGlkYXRlLmdldCgic2wiKQogICAgICAgIHQyX2NvbmYgPSBmbG9hdCh0aWVyMl9jYW5kaWRhdGUuZ2V0KCJjb25maWRlbmNlIiwgMC4wKSBvciAwLjApCiAgICAgICAgaW52YWxpZGF0ZWQgPSBhbnRpX2NoYXNlX3RwMV9pbnZhbGlkYXRlZCgKICAgICAgICAgICAgdDJfZGlyLAogICAgICAgICAgICB0Ml9lbnRyeSwKICAgICAgICAgICAgdDJfdHAxLAogICAgICAgICAgICB0aWVyMl9jYW5kaWRhdGUuZ2V0KCJoaWdoc19hZnRlciIpLAogICAgICAgICAgICB0aWVyMl9jYW5kaWRhdGUuZ2V0KCJsb3dzX2FmdGVyIiksCiAgICAgICAgKQogICAgICAgIGlmIG5vdCBpbnZhbGlkYXRlZCBhbmQgdDJfZGlyIGluICgiQlVZIiwgIlNFTEwiKSBhbmQgdDJfZW50cnkgaXMgbm90IE5vbmUgYW5kIHQyX3NsIGlzIG5vdCBOb25lOgogICAgICAgICAgICBzaWdfdGFnID0gdGllcjJfY2FuZGlkYXRlLmdldCgic2lnbmFsX2lkIikgb3IgZiJ7dDJfZGlyfUB7Zm10KGZsb2F0KHQyX2VudHJ5KSl9IgogICAgICAgICAgICBrMiA9IGYie3N5bX18VElFUl8yfHt0aWVyMl9jYW5kaWRhdGUuZ2V0KCdwb2lfdHlwZScsICdTSUdOQUwnKX18e3NpZ190YWd9fHtzZXNzX2tleX0iCiAgICAgICAgICAgIGlmIGsyIG5vdCBpbiBkZWR1cF9rZXlzOgogICAgICAgICAgICAgICAgdHAxX3BhcnQgPSBmIiB8IDxiPlRQMTo8L2I+IDxjb2RlPntmbXQoZmxvYXQodDJfdHAxKSl9PC9jb2RlPiIgaWYgdDJfdHAxIGlzIG5vdCBOb25lIGVsc2UgIiIKICAgICAgICAgICAgICAgIGxpbmVzXzIgPSBbCiAgICAgICAgICAgICAgICAgICAgZiLwn5qoIDxiPlRJRVIgMiBUUkFERSBTSUdOQUwgKHtzeW19KTwvYj4iLAogICAgICAgICAgICAgICAgICAgIGYi4oCiIDxiPlNpZGU6PC9iPiB7dDJfZGlyfSB8IDxiPkVudHJ5OjwvYj4gPGNvZGU+e2ZtdChmbG9hdCh0Ml9lbnRyeSkpfTwvY29kZT4gfCA8Yj5TTDo8L2I+IDxjb2RlPntmbXQoZmxvYXQodDJfc2wpKX08L2NvZGU+e3RwMV9wYXJ0fSIsCiAgICAgICAgICAgICAgICAgICAgZiLigKIgPGI+Q29uZmlkZW5jZSBTY29yZTo8L2I+IHt0Ml9jb25mOi4yZn0gKFNpZ25hbC1Pbmx5KSIsCiAgICAgICAgICAgICAgICBdCiAgICAgICAgICAgICAgICBtMiA9IGNocigxMCkuam9pbihsaW5lc18yKQogICAgICAgICAgICAgICAgaWYgY2FsbGFibGUoc2VuZF9mbikgYW5kIHNlbmRfZm4obTIpOgogICAgICAgICAgICAgICAgICAgIGRlZHVwX2tleXMuYWRkKGsyKQogICAgICAgICAgICAgICAgICAgIHNlbnRbInRpZXJfMiJdID0gVHJ1ZQoKICAgIHN0X3BhdGgud3JpdGVfdGV4dChfanNvbi5kdW1wcyhzb3J0ZWQoZGVkdXBfa2V5cykpLCBlbmNvZGluZz0idXRmLTgiKQogICAgcmV0dXJuIHsib2siOiBUcnVlLCAic2VudCI6IHNlbnQsICJhdHJfcGlwcyI6IGF0cl9waXBzLCAiYXRyX3NyYyI6IGF0cl9zcmMsICJjYW5kaWRhdGVzX2ZvdW5kIjogbGVuKGNhbmRzKX0K").decode("utf-8"))
+
+# --- CORRECTIVE 3-TIER ENGINE (10-POI + WILDER ATR14 + CONFIDENCE + TP1 ANTI-CHASE) ---
+import json as _json
+
+CORRECTIVE_PD_TYPES = (
+    "OB",
+    "FVG",
+    "IFVG",
+    "BREAKER",
+    "MITIGATION",
+    "REJECTION",
+    "PROPULSION",
+    "LIQUIDITY_VOID",
+    "OLD_HIGH_LOW",
+    "OPENING_GAP",
+)
+
+CORRECTIVE_BASE_PRIORS = {
+    "OB": 0.50,
+    "BREAKER": 0.50,
+    "PROPULSION": 0.50,
+    "OLD_HIGH_LOW": 0.50,
+    "FVG": 0.45,
+    "IFVG": 0.45,
+    "MITIGATION": 0.45,
+    "REJECTION": 0.45,
+    "OPENING_GAP": 0.45,
+    "LIQUIDITY_VOID": 0.40,
+}
+
+TIER1A_MIN_ATR_PCT = 0.15
+TIER1A_MAX_ATR_PCT = 0.25
+TIER1B_CONF_THRESHOLD = 0.60
+TIER1B_MIN_BONUSES = 2
+
+
+def corrective_pip_size(symbol: str) -> float:
+    sym = str(symbol).upper()
+    if sym == "USDJPY":
+        return 0.01
+    specs = globals().get("PAIR_SPECS")
+    if isinstance(specs, dict) and isinstance(specs.get(sym), dict) and specs[sym].get("pip_size"):
+        return float(specs[sym]["pip_size"])
+    if sym == "XAUUSD":
+        return 0.10
+    return 0.01 if sym.endswith("JPY") else 0.0001
+
+
+def corrective_wilder_daily_atr(
+    df,
+    symbol: str = "EURUSD",
+    period: int = 14,
+    h4_atr_px: float | None = None,
+    h1_atr_px: float | None = None,
+    static_daily_pips: float | None = None,
+) -> tuple[float, str]:
+    """6-step Wilder Daily ATR(14) on completed D1 bars (5pm NY / UTC-4 rollover)."""
+    import numpy as np
+    import pandas as pd
+
+    sym = str(symbol).upper()
+    if sym == "USDJPY":
+        return 0.0, "EXCLUDED_USDJPY"
+
+    pip = corrective_pip_size(sym)
+    if df is not None and not getattr(df, "empty", True) and all(c in df.columns for c in ("high", "low", "close")):
+        work = df.copy()
+        if not isinstance(work.index, pd.DatetimeIndex):
+            work.index = pd.to_datetime(work.index, errors="coerce")
+            work = work[work.index.notna()]
+        if not work.empty:
+            idx = work.index
+            if idx.tz is None:
+                idx = idx.tz_localize("UTC")
+            ny_idx = idx.tz_convert("America/New_York")
+            rday = (ny_idx - pd.Timedelta(hours=17)).normalize()
+            cur_rday = (pd.Timestamp.now(tz="America/New_York") - pd.Timedelta(hours=17)).normalize()
+            work = work.assign(_rday=rday)
+            completed = work[work["_rday"] < cur_rday]
+            daily = completed.groupby("_rday", sort=True).agg(
+                high=("high", "max"),
+                low=("low", "min"),
+                close=("close", "last"),
+            ).dropna()
+
+            if len(daily) >= 2:
+                prev_c = daily["close"].shift(1)
+                tr = pd.concat([
+                    daily["high"] - daily["low"],
+                    (daily["high"] - prev_c).abs(),
+                    (daily["low"] - prev_c).abs(),
+                ], axis=1).max(axis=1).dropna()
+
+                med_20 = float(tr.tail(20).median()) if len(tr) >= 5 else float(tr.median())
+                if med_20 > 0:
+                    tr_clean = tr[tr >= 0.15 * med_20]
+                else:
+                    tr_clean = tr
+
+                if len(tr_clean) >= period:
+                    rma = tr_clean.ewm(alpha=1.0 / period, adjust=False).mean()
+                    val = float(rma.iloc[-1])
+                    if np.isfinite(val) and val > 0:
+                        if med_20 > 0 and abs(val - med_20) / med_20 > 0.50:
+                            return float(med_20), "D1_WILDER_ATR14_CLAMPED"
+                        return val, "D1_WILDER_ATR14"
+                elif len(tr_clean) >= 5:
+                    val = float(tr_clean.mean())
+                    if np.isfinite(val) and val > 0:
+                        return val, f"D1_SIMPLE_TR_{len(tr_clean)}"
+
+    if h4_atr_px is not None and float(h4_atr_px) > 0:
+        return float(h4_atr_px) * 2.5, "PROXY_H4_ATR_X2_5"
+    if h1_atr_px is not None and float(h1_atr_px) > 0:
+        return float(h1_atr_px) * 5.0, "PROXY_H1_ATR_X5_0"
+    if static_daily_pips is not None and float(static_daily_pips) > 0:
+        return float(static_daily_pips) * pip, "STATIC_MONTHLY_FALLBACK"
+    return 0.0, "NOT_READY"
+
+
+def score_poi_candidate(
+    poi_type: str,
+    features: dict | None = None,
+    explicit_score: float | None = None,
+    parent_fvg_score: float | None = None,
+) -> tuple[float, int, str]:
+    """Compute confidence score in [0.0, 1.0], bonus_count, and source tag ('explicit' or 'derived')."""
+    ptype = str(poi_type).upper()
+    if ptype not in CORRECTIVE_PD_TYPES:
+        ptype = "FVG"
+
+    if explicit_score is not None:
+        try:
+            sc = max(0.0, min(1.0, float(explicit_score)))
+            return sc, 2, "explicit"
+        except (TypeError, ValueError):
+            pass
+
+    feat = features if isinstance(features, dict) else {}
+    if ptype == "FVG" and bool(feat.get("is_ce", False)) and parent_fvg_score is not None:
+        try:
+            sc = max(0.0, min(1.0, float(parent_fvg_score)))
+            return sc, int(feat.get("bonus_count", 2)), "derived_ce_parent"
+        except (TypeError, ValueError):
+            pass
+
+    base = CORRECTIVE_BASE_PRIORS.get(ptype, 0.45)
+
+    bonus_rules = [
+        ("htf_aligned", 0.10),
+        ("in_pd_side", 0.07),
+        ("displacement_1_5x", 0.08),
+        ("liquidity_sweep", 0.08),
+        ("fresh_untouched", 0.07),
+        ("poi_overlap", 0.08),
+        ("active_session", 0.03),
+        ("zone_height_ok", 0.04),
+    ]
+    bonuses = 0.0
+    bonus_count = 0
+    for key, pts in bonus_rules:
+        if bool(feat.get(key, False)):
+            bonuses += pts
+            bonus_count += 1
+    bonuses = min(bonuses, 0.35)
+
+    penalties = 0.0
+    if bool(feat.get("counter_htf", False)):
+        penalties += 0.10
+    touches = int(feat.get("prior_touches", 0) or 0)
+    if touches > 0:
+        penalties += min(0.16, 0.08 * touches)
+    age_days = float(feat.get("age_days", 0.0) or 0.0)
+    if age_days > 0:
+        penalties += min(0.10, 0.01 * age_days)
+    if bool(feat.get("bad_zone_width", False)):
+        penalties += 0.06
+    if bool(feat.get("near_red_news", False)):
+        penalties += 0.05
+    if bool(feat.get("ranging_low_adx", False)):
+        penalties += 0.08
+
+    score = max(0.0, min(1.0, base + bonuses - penalties))
+    return score, bonus_count, "derived"
+
+
+def extract_ten_poi_candidates(aligned, lmap, current_px: float, symbol: str = "EURUSD") -> list[dict]:
+    """Extract normalized candidates across all 10 PD array types sorted by pips distance."""
+    import pandas as pd
+
+    sym = str(symbol).upper()
+    if sym == "USDJPY":
+        return []
+
+    pip = corrective_pip_size(sym)
+    try:
+        cur = float(current_px)
+    except (TypeError, ValueError):
+        return []
+
+    fmt = (lambda v: f"{v:.3f}") if pip >= 0.01 else (lambda v: f"{v:.5f}")
+    out: list[dict] = []
+
+    def _push(ptype: str, direction: str, lo_px, hi_px, feat: dict | None = None, explicit_sc=None, parent_sc=None, is_level: bool = False):
+        try:
+            lo, hi = float(lo_px), float(hi_px)
+        except (TypeError, ValueError):
+            return
+        if lo > hi:
+            lo, hi = hi, lo
+        ce = 0.5 * (lo + hi)
+        if lo <= cur <= hi:
+            dist_pips = 0.0
+        elif cur < lo:
+            dist_pips = (lo - cur) / pip
+        else:
+            dist_pips = (cur - hi) / pip
+        sc, b_cnt, src_tag = score_poi_candidate(ptype, feat or {}, explicit_score=explicit_sc, parent_fvg_score=parent_sc)
+        zone_txt = fmt(lo) if is_level else f"{fmt(lo)}-{fmt(hi)} (CE {fmt(ce)})"
+        out.append({
+            "poi_type": ptype,
+            "direction": str(direction).upper(),
+            "low": lo,
+            "high": hi,
+            "ce": ce,
+            "zone": zone_txt,
+            "pips_dist": float(dist_pips),
+            "confidence": float(sc),
+            "bonus_count": int(b_cnt),
+            "score_source": src_tag,
+        })
+
+    row = aligned.iloc[-1] if (aligned is not None and not getattr(aligned, "empty", True)) else None
+    htf_prog = str(row.get("1D_program") or row.get("4h_program") or "").upper() if row is not None else ""
+
+    if isinstance(lmap, dict):
+        for k in ("pois", "poi_zones", "zones", "key_levels", "levels", "pd_arrays"):
+            arr = lmap.get(k)
+            if isinstance(arr, list):
+                for item in arr:
+                    if not isinstance(item, dict):
+                        continue
+                    raw_t = str(item.get("poi_type") or item.get("type") or item.get("kind") or "FVG").upper()
+                    ptype = raw_t if raw_t in CORRECTIVE_PD_TYPES else "FVG"
+                    d = str(item.get("direction") or ("SELL" if "BEAR" in raw_t or "SUPPLY" in raw_t else "BUY")).upper()
+                    feat = item.get("features") if isinstance(item.get("features"), dict) else {}
+                    if "htf_aligned" not in feat and htf_prog in ("BUY", "SELL"):
+                        feat = {**feat, "htf_aligned": (d == htf_prog)}
+                    if item.get("low") is not None and item.get("high") is not None:
+                        _push(ptype, d, item["low"], item["high"], feat=feat, explicit_sc=item.get("confidence"))
+                    elif item.get("level") is not None or item.get("price") is not None:
+                        lv = item.get("level") if item.get("level") is not None else item.get("price")
+                        _push(ptype, d, lv, lv, feat=feat, explicit_sc=item.get("confidence"), is_level=True)
+
+        for tf_p in ("1h", "1D", "4h"):
+            for side, d in (("bull", "BUY"), ("bear", "SELL")):
+                lo_c, hi_c = f"{tf_p}_{side}_fvg_low", f"{tf_p}_{side}_fvg_high"
+                if row is not None and lo_c in row and hi_c in row and pd.notna(row[lo_c]) and pd.notna(row[hi_c]):
+                    f_feat = {"htf_aligned": (htf_prog == d), "fresh_untouched": True}
+                    _push("FVG", d, row[lo_c], row[hi_c], feat=f_feat)
+                    parent_sc, parent_bc, _ = score_poi_candidate("FVG", f_feat)
+                    ce_val = 0.5 * (float(row[lo_c]) + float(row[hi_c]))
+                    _push("FVG", d, ce_val, ce_val, feat={**f_feat, "is_ce": True, "bonus_count": parent_bc}, parent_sc=parent_sc, is_level=True)
+
+        for key, d in (("pdh", "SELL"), ("asian_high", "SELL"), ("london_high", "SELL"), ("ny_high", "SELL"),
+                     ("pdl", "BUY"), ("asian_low", "BUY"), ("london_low", "BUY"), ("ny_low", "BUY")):
+            val = lmap.get(key)
+            if val is not None and str(val).lower() != "none":
+                _push("OLD_HIGH_LOW", d, val, val, feat={"htf_aligned": (htf_prog == d)}, is_level=True)
+
+    if row is not None and all(c in aligned.columns for c in ("open", "high", "low", "close")):
+        tail = aligned.tail(30)
+        if len(tail) >= 4:
+            b_prev, b_cur = tail.iloc[-2], tail.iloc[-1]
+            op_c, hi_c, lo_c, cl_c = float(b_cur["open"]), float(b_cur["high"]), float(b_cur["low"]), float(b_cur["close"])
+            op_p, hi_p, lo_p, cl_p = float(b_prev["open"]), float(b_prev["high"]), float(b_prev["low"]), float(b_prev["close"])
+            rng_c = max(hi_c - lo_c, 1e-9)
+            body_hi_c, body_lo_c = max(op_c, cl_c), min(op_c, cl_c)
+            body_hi_p, body_lo_p = max(op_p, cl_p), min(op_p, cl_p)
+
+            if cl_c > op_c and (cl_c - op_c) >= 4.0 * pip and cl_p < op_p:
+                _push("OB", "BUY", lo_p, hi_p, feat={"htf_aligned": (htf_prog == "BUY"), "displacement_1_5x": (cl_c - op_c) >= 6.0 * pip})
+            elif cl_c < op_c and (op_c - cl_c) >= 4.0 * pip and cl_p > op_p:
+                _push("OB", "SELL", lo_p, hi_p, feat={"htf_aligned": (htf_prog == "SELL"), "displacement_1_5x": (op_c - cl_c) >= 6.0 * pip})
+
+            if (hi_c - body_hi_c) / rng_c >= 0.55:
+                _push("REJECTION", "SELL", body_hi_c, hi_c, feat={"htf_aligned": (htf_prog == "SELL"), "liquidity_sweep": True})
+            if (body_lo_c - lo_c) / rng_c >= 0.55:
+                _push("REJECTION", "BUY", lo_c, body_lo_c, feat={"htf_aligned": (htf_prog == "BUY"), "liquidity_sweep": True})
+
+            if abs(cl_c - op_c) >= 5.0 * pip:
+                d_prop = "BUY" if cl_c > op_c else "SELL"
+                _push("PROPULSION", d_prop, lo_c, hi_c, feat={"htf_aligned": (htf_prog == d_prop), "displacement_1_5x": True})
+
+            if body_lo_c > body_hi_p + 2.5 * pip:
+                _push("LIQUIDITY_VOID", "BUY", body_hi_p, body_lo_c, feat={"htf_aligned": (htf_prog == "BUY")})
+            elif body_hi_c < body_lo_p - 2.5 * pip:
+                _push("LIQUIDITY_VOID", "SELL", body_hi_c, body_lo_p, feat={"htf_aligned": (htf_prog == "SELL")})
+
+            mid_p = 0.5 * (hi_p + lo_p)
+            if abs(cl_c - mid_p) <= 1.2 * pip:
+                d_mit = "BUY" if cl_c >= mid_p else "SELL"
+                _push("MITIGATION", d_mit, lo_p, hi_p, feat={"htf_aligned": (htf_prog == d_mit)})
+
+            if len(tail) >= 9:
+                w_lo = float(tail["low"].iloc[-9:-4].min())
+                w_hi = float(tail["high"].iloc[-9:-4].max())
+                if cl_c > w_hi and lo_c <= w_hi + 1.5 * pip:
+                    _push("BREAKER", "BUY", w_lo, w_hi, feat={"htf_aligned": (htf_prog == "BUY"), "liquidity_sweep": True})
+                elif cl_c < w_lo and hi_c >= w_lo - 1.5 * pip:
+                    _push("BREAKER", "SELL", w_lo, w_hi, feat={"htf_aligned": (htf_prog == "SELL"), "liquidity_sweep": True})
+
+                b3 = tail.iloc[-4]
+                if float(b3["high"]) < lo_p and cl_c > float(b3["high"]):
+                    _push("IFVG", "BUY", float(b3["high"]), lo_p, feat={"htf_aligned": (htf_prog == "BUY"), "displacement_1_5x": True})
+                elif float(b3["low"]) > hi_p and cl_c < float(b3["low"]):
+                    _push("IFVG", "SELL", hi_p, float(b3["low"]), feat={"htf_aligned": (htf_prog == "SELL"), "displacement_1_5x": True})
+
+            if isinstance(tail.index, pd.DatetimeIndex):
+                t_p, t_c = tail.index[-2], tail.index[-1]
+                if hasattr(t_c, "date") and t_c.date() != t_p.date() and abs(op_c - cl_p) >= 1.5 * pip:
+                    d_gap = "BUY" if op_c >= cl_p else "SELL"
+                    _push("OPENING_GAP", d_gap, cl_p, op_c, feat={"htf_aligned": (htf_prog == d_gap), "fresh_untouched": True})
+
+    out.sort(key=lambda c: c["pips_dist"])
+    return out
+
+
+def anti_chase_tp1_invalidated(direction: str, entry_price: float, tp1_price: float, highs_after, lows_after) -> bool:
+    """Return True if price reached TP1 before entry was filled."""
+    try:
+        entry, tp1 = float(entry_price), float(tp1_price)
+        hi_s = [float(x) for x in (highs_after or []) if x is not None]
+        lo_s = [float(x) for x in (lows_after or []) if x is not None]
+    except (TypeError, ValueError):
+        return False
+    d = str(direction).upper()
+    if d == "BUY":
+        return bool(any(h >= tp1 for h in hi_s) and not any(l <= entry for l in lo_s))
+    if d == "SELL":
+        return bool(any(l <= tp1 for l in lo_s) and not any(h >= entry for h in hi_s))
+    return False
+
+
+def run_independent_three_tier_alerts(
+    symbol: str,
+    aligned,
+    lmap: object,
+    send_fn,
+    tier2_candidate: dict | None = None,
+    state_file: str = "cloud_state/three_tier_dedup.json",
+) -> dict:
+    """Run Tier 1A (15-25% Daily ATR), Tier 1B (>=0.60 conf tap), and Tier 2 (signal-only) independently."""
+    sym = str(symbol).upper()
+    if sym == "USDJPY" or aligned is None or getattr(aligned, "empty", True):
+        return {"ok": False, "reason": "excluded_or_empty"}
+
+    close_col = "close" if "close" in aligned.columns else ("Close" if "Close" in aligned.columns else None)
+    if not close_col:
+        return {"ok": False, "reason": "missing_close"}
+
+    cur_px = float(aligned[close_col].iloc[-1])
+    pip = corrective_pip_size(sym)
+    fmt = (lambda v: f"{v:.3f}") if pip >= 0.01 else (lambda v: f"{v:.5f}")
+
+    atr_px, atr_src = corrective_wilder_daily_atr(aligned, symbol=sym)
+    if atr_px <= 0:
+        return {"ok": False, "reason": f"atr_not_ready:{atr_src}"}
+
+    atr_pips = atr_px / pip
+    t1a_lo = TIER1A_MIN_ATR_PCT * atr_pips
+    t1a_hi = TIER1A_MAX_ATR_PCT * atr_pips
+
+    latest_ts = aligned.index[-1]
+    sess_key = (
+        str(lmap.get("session_key") or lmap.get("session_window") or lmap.get("timestamp_est") or latest_ts)
+        if isinstance(lmap, dict)
+        else str(latest_ts)
+    )
+
+    st_path = Path(state_file)
+    st_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        dedup_keys = set(_json.loads(st_path.read_text(encoding="utf-8"))) if st_path.exists() else set()
+    except Exception:
+        dedup_keys = set()
+
+    cands = extract_ten_poi_candidates(aligned, lmap, cur_px, symbol=sym)
+    sent = {"tier_1a": False, "tier_1b": False, "tier_2": False}
+
+    if cands:
+        nearest = cands[0]
+        dist_p = float(nearest["pips_dist"])
+        conf = float(nearest["confidence"])
+        b_cnt = int(nearest["bonus_count"])
+
+        if t1a_lo <= dist_p <= t1a_hi:
+            k1a = f"{sym}|TIER_1A|{nearest['poi_type']}|{nearest['zone']}|{sess_key}"
+            if k1a not in dedup_keys:
+                lines_1a = [
+                    f"📡 <b>TIER 1A APPROACH ({sym})</b>",
+                    f"• <b>Dir / POI:</b> {nearest['direction']} | <code>{nearest['poi_type']}</code>",
+                    f"• <b>Zone:</b> <code>{nearest['zone']}</code>",
+                    f"• <b>Dist:</b> {dist_p:.1f}p (15–25% Daily ATR: {t1a_lo:.1f}–{t1a_hi:.1f}p | ATR14={atr_pips:.1f}p [{atr_src}])",
+                    f"• <b>Score:</b> {conf:.2f} (Signal-Only)",
+                ]
+                m1a = chr(10).join(lines_1a)
+                if callable(send_fn) and send_fn(m1a):
+                    dedup_keys.add(k1a)
+                    sent["tier_1a"] = True
+
+        tap_tol = 1.0 if pip >= 0.01 else 0.5
+        if dist_p <= tap_tol and conf >= TIER1B_CONF_THRESHOLD and b_cnt >= TIER1B_MIN_BONUSES:
+            k1b = f"{sym}|TIER_1B|{nearest['poi_type']}|{nearest['zone']}|{sess_key}"
+            if k1b not in dedup_keys:
+                lines_1b = [
+                    f"🎯 <b>TIER 1B POI TAP ({sym})</b>",
+                    f"• <b>Dir / POI:</b> {nearest['direction']} | <code>{nearest['poi_type']}</code>",
+                    f"• <b>Zone:</b> <code>{nearest['zone']}</code> | <b>Spot:</b> <code>{fmt(cur_px)}</code>",
+                    f"• <b>Score:</b> {conf:.2f} (Gate >= {TIER1B_CONF_THRESHOLD:.2f}, Bonuses={b_cnt} | Signal-Only)",
+                ]
+                m1b = chr(10).join(lines_1b)
+                if callable(send_fn) and send_fn(m1b):
+                    dedup_keys.add(k1b)
+                    sent["tier_1b"] = True
+
+    if isinstance(tier2_candidate, dict):
+        t2_dir = str(tier2_candidate.get("direction", "")).upper()
+        t2_entry = tier2_candidate.get("entry")
+        t2_tp1 = tier2_candidate.get("tp1")
+        t2_sl = tier2_candidate.get("sl")
+        t2_conf = float(tier2_candidate.get("confidence", 0.0) or 0.0)
+        invalidated = anti_chase_tp1_invalidated(
+            t2_dir,
+            t2_entry,
+            t2_tp1,
+            tier2_candidate.get("highs_after"),
+            tier2_candidate.get("lows_after"),
+        )
+        if not invalidated and t2_dir in ("BUY", "SELL") and t2_entry is not None and t2_sl is not None:
+            sig_tag = tier2_candidate.get("signal_id") or f"{t2_dir}@{fmt(float(t2_entry))}"
+            k2 = f"{sym}|TIER_2|{tier2_candidate.get('poi_type', 'SIGNAL')}|{sig_tag}|{sess_key}"
+            if k2 not in dedup_keys:
+                tp1_part = f" | <b>TP1:</b> <code>{fmt(float(t2_tp1))}</code>" if t2_tp1 is not None else ""
+                lines_2 = [
+                    f"🚨 <b>TIER 2 TRADE SIGNAL ({sym})</b>",
+                    f"• <b>Side:</b> {t2_dir} | <b>Entry:</b> <code>{fmt(float(t2_entry))}</code> | <b>SL:</b> <code>{fmt(float(t2_sl))}</code>{tp1_part}",
+                    f"• <b>Confidence Score:</b> {t2_conf:.2f} (Signal-Only)",
+                ]
+                m2 = chr(10).join(lines_2)
+                if callable(send_fn) and send_fn(m2):
+                    dedup_keys.add(k2)
+                    sent["tier_2"] = True
+
+    st_path.write_text(_json.dumps(sorted(dedup_keys)), encoding="utf-8")
+    return {"ok": True, "sent": sent, "atr_pips": atr_pips, "atr_src": atr_src, "candidates_found": len(cands)}
+

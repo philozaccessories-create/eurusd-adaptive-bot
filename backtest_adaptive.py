@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import time
 import urllib.request
 import numpy as np
 import pandas as pd
@@ -38,6 +39,25 @@ def load_m1_dataset(symbol: str = "EURUSD") -> tuple[pd.DataFrame, str]:
                 df = df.set_index(ts_col)
             df.columns = [c.lower() for c in df.columns]
             return df[["open", "high", "low", "close"]].astype(float).sort_index(), f"Local MT5 ({f.name})"
+
+    key = os.environ.get("TWELVEDATA_API_KEY", "").strip()
+    if key:
+        pages, end = [], ""
+        for _ in range(int(os.environ.get("BACKTEST_PAGES", "18"))):
+            url = (f"https://api.twelvedata.com/time_series?symbol={sym[:3]}/{sym[3:]}"
+                   f"&interval=1min&outputsize=5000&timezone=UTC&apikey={key}{end}")
+            with urllib.request.urlopen(url, timeout=30) as resp:
+                vals = json.loads(resp.read().decode("utf-8")).get("values", [])
+            if not vals:
+                break
+            pages += vals
+            end = "&end_date=" + vals[-1]["datetime"].replace(" ", "%20")
+            time.sleep(8.5)
+        if pages:
+            df = pd.DataFrame(pages)
+            df.index = pd.to_datetime(df.pop("datetime"), utc=True)
+            df = df[["open", "high", "low", "close"]].astype(float)
+            return df[~df.index.duplicated()].sort_index(), f"Twelve Data ({len(df):,} M1 bars)"
 
     td_key = os.environ.get("TWELVEDATA_API_KEY", "").strip()
     if td_key:
@@ -195,7 +215,7 @@ def run_stress_test():
     symbols = [s.strip().upper() for s in os.environ.get("WATCH_SYMBOLS", "EURUSD").split(",") if s.strip()]
     for sym in symbols:
         df_m1, source_label = load_m1_dataset(sym)
-        model = AdaptiveCascadeModel(symbol=sym, min_rr=1.5, min_confidence=0.72)
+        model = AdaptiveCascadeModel(symbol=sym, min_rr=1.5, min_confidence=0.82, allow_offhours=True)
         aligned = model.prepare(df_m1)
 
         split_idx = int(len(aligned) * 0.70)
