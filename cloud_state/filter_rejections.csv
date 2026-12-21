@@ -2160,3 +2160,7 @@ logged_utc,bar_ts_utc,symbol,cascade,direction,reason_code,detail,meta_json
 2026-12-21T09:51:18.130169+00:00,2026-12-21 04:45:00-05:00,GBPJPY,D-H1-5m,SELL,circuit_breaker,Session circuit breaker active (2 losses in London_Open),{}
 2026-12-21T09:51:18.133252+00:00,2026-12-21 04:47:00-05:00,GBPJPY,D-H1-5m,SELL,circuit_breaker,Session circuit breaker active (2 losses in London_Open),{}
 2026-12-21T09:51:18.136349+00:00,2026-12-21 04:49:00-05:00,GBPJPY,D-H1-5m,SELL,circuit_breaker,Session circuit breaker active (2 losses in London_Open),{}
+2026-12-21T10:00:56.301922+00:00,2026-12-21 04:51:00-05:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-21T10:00:56.304142+00:00,2026-12-21 04:53:00-05:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-21T10:01:38.741370+00:00,2026-12-21 04:52:00-05:00,GBPJPY,D-H1-5m,SELL,circuit_breaker,Session circuit breaker active (2 losses in London_Open),{}
+2026-12-21T10:01:38.747581+00:00,2026-12-21 04:59:00-05:00,GBPJPY,D-H1-5m,SELL,circuit_breaker,Session circuit breaker active (2 losses in London_Open),{}
