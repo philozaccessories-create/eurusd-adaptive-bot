@@ -2208,3 +2208,5 @@ logged_utc,bar_ts_utc,symbol,cascade,direction,reason_code,detail,meta_json
 2026-12-22T07:11:00.080433+00:00,2026-12-22 02:08:00-05:00,EURAUD,D-H1-5m,SELL,duplicate_open_setup,open_count=1 for INTRADAY SELL,{}
 2026-12-22T07:11:00.081323+00:00,2026-12-22 02:09:00-05:00,EURAUD,D-H1-5m,SELL,duplicate_open_setup,open_count=1 for INTRADAY SELL,{}
 2026-12-22T07:11:00.082186+00:00,2026-12-22 02:10:59-05:00,EURAUD,D-H1-5m,SELL,duplicate_open_setup,open_count=1 for INTRADAY SELL,{}
+2026-12-22T07:21:09.464395+00:00,2026-12-22 02:11:00-05:00,EURAUD,D-H1-5m,SELL,duplicate_open_setup,open_count=1 for INTRADAY SELL,{}
+2026-12-22T07:21:09.466052+00:00,2026-12-22 02:12:00-05:00,EURAUD,D-H1-5m,SELL,duplicate_open_setup,open_count=1 for INTRADAY SELL,{}
