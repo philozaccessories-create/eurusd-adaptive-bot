@@ -2215,3 +2215,4 @@ logged_utc,bar_ts_utc,symbol,cascade,direction,reason_code,detail,meta_json
 2026-12-22T08:50:55.398566+00:00,2026-12-22 03:48:00-05:00,AUDJPY,D-H1-5m,SELL,duplicate_open_setup,open_count=1 for INTRADAY SELL,{}
 2026-12-22T08:50:55.400131+00:00,2026-12-22 03:49:00-05:00,AUDJPY,D-H1-5m,SELL,duplicate_open_setup,open_count=1 for INTRADAY SELL,{}
 2026-12-22T08:50:55.401781+00:00,2026-12-22 03:50:53-05:00,AUDJPY,D-H1-5m,SELL,duplicate_open_setup,open_count=1 for INTRADAY SELL,{}
+2026-12-22T09:01:06.694430+00:00,2026-12-22 03:51:00-05:00,AUDJPY,D-H1-5m,SELL,circuit_breaker,Session circuit breaker active (2 losses in London_Open),{}
