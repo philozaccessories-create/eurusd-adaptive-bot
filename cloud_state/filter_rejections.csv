@@ -2219,3 +2219,6 @@ logged_utc,bar_ts_utc,symbol,cascade,direction,reason_code,detail,meta_json
 2026-12-22T09:31:11.032401+00:00,2026-12-22 04:23:00-05:00,EURAUD,D-H1-5m,SELL,circuit_breaker,Session circuit breaker active (2 losses in London_Open),{}
 2026-12-22T12:20:50.778990+00:00,2026-12-22 07:20:48-05:00,USDCHF,D-H1-5m,SELL,circuit_breaker,Daily circuit breaker active (3 SL hits today),{}
 2026-12-22T12:30:53.075156+00:00,2026-12-22 07:21:00-05:00,USDCHF,D-H1-5m,SELL,circuit_breaker,Daily circuit breaker active (3 SL hits today),{}
+2026-12-22T14:11:06.382516+00:00,2026-12-22 09:07:00-05:00,EURAUD,D-H1-5m,SELL,circuit_breaker,Daily circuit breaker active (3 SL hits today),{}
+2026-12-22T14:11:06.386958+00:00,2026-12-22 09:09:00-05:00,EURAUD,D-H1-5m,SELL,circuit_breaker,Daily circuit breaker active (3 SL hits today),{}
+2026-12-22T14:11:06.390821+00:00,2026-12-22 09:10:00-05:00,EURAUD,D-H1-5m,SELL,circuit_breaker,Daily circuit breaker active (3 SL hits today),{}
