@@ -2211,3 +2211,7 @@ logged_utc,bar_ts_utc,symbol,cascade,direction,reason_code,detail,meta_json
 2026-12-22T07:21:09.464395+00:00,2026-12-22 02:11:00-05:00,EURAUD,D-H1-5m,SELL,duplicate_open_setup,open_count=1 for INTRADAY SELL,{}
 2026-12-22T07:21:09.466052+00:00,2026-12-22 02:12:00-05:00,EURAUD,D-H1-5m,SELL,duplicate_open_setup,open_count=1 for INTRADAY SELL,{}
 2026-12-22T07:50:33.222284+00:00,2026-12-22 02:44:00-05:00,EURUSD,D-H1-5m,SELL,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-22T08:50:55.392690+00:00,2026-12-22 03:42:00-05:00,AUDJPY,D-H1-5m,SELL,duplicate_open_setup,open_count=1 for INTRADAY SELL,{}
+2026-12-22T08:50:55.398566+00:00,2026-12-22 03:48:00-05:00,AUDJPY,D-H1-5m,SELL,duplicate_open_setup,open_count=1 for INTRADAY SELL,{}
+2026-12-22T08:50:55.400131+00:00,2026-12-22 03:49:00-05:00,AUDJPY,D-H1-5m,SELL,duplicate_open_setup,open_count=1 for INTRADAY SELL,{}
+2026-12-22T08:50:55.401781+00:00,2026-12-22 03:50:53-05:00,AUDJPY,D-H1-5m,SELL,duplicate_open_setup,open_count=1 for INTRADAY SELL,{}
