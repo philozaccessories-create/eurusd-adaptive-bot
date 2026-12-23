@@ -2478,3 +2478,7 @@ logged_utc,bar_ts_utc,symbol,cascade,direction,reason_code,detail,meta_json
 2026-12-23T14:51:12.851424+00:00,2026-12-23 09:48:00-05:00,EURCAD,W-H4-15m,SELL,circuit_breaker,Daily circuit breaker active (3 SL hits today),{}
 2026-12-23T14:51:12.854217+00:00,2026-12-23 09:49:00-05:00,EURCAD,W-H4-15m,SELL,circuit_breaker,Daily circuit breaker active (3 SL hits today),{}
 2026-12-23T14:51:12.857403+00:00,2026-12-23 09:51:11-05:00,EURCAD,W-H4-15m,SELL,circuit_breaker,Daily circuit breaker active (3 SL hits today),{}
+2026-12-23T15:01:22.761642+00:00,2026-12-23 09:55:00-05:00,EURCAD,W-H4-15m,SELL,circuit_breaker,Daily circuit breaker active (3 SL hits today),{}
+2026-12-23T15:01:22.764277+00:00,2026-12-23 09:56:00-05:00,EURCAD,W-H4-15m,SELL,circuit_breaker,Daily circuit breaker active (3 SL hits today),{}
+2026-12-23T15:01:22.766737+00:00,2026-12-23 09:57:00-05:00,EURCAD,W-H4-15m,SELL,circuit_breaker,Daily circuit breaker active (3 SL hits today),{}
+2026-12-23T15:01:22.769184+00:00,2026-12-23 09:58:00-05:00,EURCAD,W-H4-15m,SELL,circuit_breaker,Daily circuit breaker active (3 SL hits today),{}
