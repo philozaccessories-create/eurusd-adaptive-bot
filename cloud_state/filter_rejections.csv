@@ -2474,3 +2474,4 @@ logged_utc,bar_ts_utc,symbol,cascade,direction,reason_code,detail,meta_json
 2026-12-23T13:51:24.520926+00:00,2026-12-23 08:48:00-05:00,EURCAD,,,news_filter,Red-Folder Pause: GDP m/m (+18m),"{""news_mode"": ""HARD_SKIP"", ""min_pcal_req"": 1.0}"
 2026-12-23T13:51:24.521352+00:00,2026-12-23 08:49:00-05:00,EURCAD,,,news_filter,Red-Folder Pause: GDP m/m (+19m),"{""news_mode"": ""HARD_SKIP"", ""min_pcal_req"": 1.0}"
 2026-12-23T13:51:24.521841+00:00,2026-12-23 08:50:00-05:00,EURCAD,,,news_filter,Red-Folder Pause: GDP m/m (+20m),"{""news_mode"": ""HARD_SKIP"", ""min_pcal_req"": 1.0}"
+2026-12-23T14:40:59.168939+00:00,2026-12-23 09:34:00-05:00,AUDJPY,D-H1-5m,SELL,circuit_breaker,Daily circuit breaker active (3 SL hits today),{}
