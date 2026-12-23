@@ -2252,3 +2252,4 @@ logged_utc,bar_ts_utc,symbol,cascade,direction,reason_code,detail,meta_json
 2026-12-23T09:11:12.554962+00:00,2026-12-23 04:09:00-05:00,EURCAD,W-H4-15m,SELL,circuit_breaker,Daily circuit breaker active (3 SL hits today),{}
 2026-12-23T09:11:12.557815+00:00,2026-12-23 04:10:00-05:00,EURCAD,W-H4-15m,SELL,circuit_breaker,Daily circuit breaker active (3 SL hits today),{}
 2026-12-23T09:11:12.560615+00:00,2026-12-23 04:11:11-05:00,EURCAD,W-H4-15m,SELL,circuit_breaker,Daily circuit breaker active (3 SL hits today),{}
+2026-12-23T09:21:13.643984+00:00,2026-12-23 04:12:00-05:00,EURCAD,W-H4-15m,SELL,circuit_breaker,Daily circuit breaker active (3 SL hits today),{}
