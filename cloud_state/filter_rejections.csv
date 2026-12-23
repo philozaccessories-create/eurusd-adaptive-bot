@@ -2485,3 +2485,8 @@ logged_utc,bar_ts_utc,symbol,cascade,direction,reason_code,detail,meta_json
 2026-12-23T15:40:57.834272+00:00,2026-12-23 10:35:00-05:00,AUDJPY,D-H1-5m,SELL,circuit_breaker,Daily circuit breaker active (3 SL hits today),{}
 2026-12-23T15:40:57.839399+00:00,2026-12-23 10:38:00-05:00,AUDJPY,D-H1-5m,SELL,circuit_breaker,Daily circuit breaker active (3 SL hits today),{}
 2026-12-23T15:40:57.843159+00:00,2026-12-23 10:39:00-05:00,AUDJPY,D-H1-5m,SELL,circuit_breaker,Daily circuit breaker active (3 SL hits today),{}
+2026-12-23T15:50:56.602156+00:00,2026-12-23 10:44:00-05:00,AUDJPY,D-H1-5m,SELL,circuit_breaker,Daily circuit breaker active (3 SL hits today),{}
+2026-12-23T15:50:56.604915+00:00,2026-12-23 10:47:00-05:00,AUDJPY,D-H1-5m,SELL,circuit_breaker,Daily circuit breaker active (3 SL hits today),{}
+2026-12-23T15:50:56.606955+00:00,2026-12-23 10:48:00-05:00,AUDJPY,D-H1-5m,SELL,circuit_breaker,Daily circuit breaker active (3 SL hits today),{}
+2026-12-23T15:50:56.608974+00:00,2026-12-23 10:49:00-05:00,AUDJPY,D-H1-5m,SELL,circuit_breaker,Daily circuit breaker active (3 SL hits today),{}
+2026-12-23T15:50:56.610940+00:00,2026-12-23 10:50:54-05:00,AUDJPY,D-H1-5m,SELL,circuit_breaker,Daily circuit breaker active (3 SL hits today),{}
