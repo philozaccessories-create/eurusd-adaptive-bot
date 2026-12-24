@@ -2522,3 +2522,6 @@ logged_utc,bar_ts_utc,symbol,cascade,direction,reason_code,detail,meta_json
 2026-12-24T14:20:58.807002+00:00,2026-12-24 09:15:00-05:00,AUDJPY,D-H1-5m,BUY,duplicate_open_setup,open_count=1 for INTRADAY BUY,{}
 2026-12-24T14:20:58.808647+00:00,2026-12-24 09:16:00-05:00,AUDJPY,D-H1-5m,BUY,duplicate_open_setup,open_count=1 for INTRADAY BUY,{}
 2026-12-24T14:20:58.811917+00:00,2026-12-24 09:19:00-05:00,AUDJPY,D-H1-5m,BUY,duplicate_open_setup,open_count=1 for INTRADAY BUY,{}
+2026-12-24T14:31:05.069110+00:00,2026-12-24 09:25:00-05:00,AUDJPY,D-H1-5m,BUY,duplicate_open_setup,open_count=1 for INTRADAY BUY,{}
+2026-12-24T14:31:05.071946+00:00,2026-12-24 09:27:00-05:00,AUDJPY,D-H1-5m,BUY,duplicate_open_setup,open_count=1 for INTRADAY BUY,{}
+2026-12-24T14:31:05.074651+00:00,2026-12-24 09:29:00-05:00,AUDJPY,D-H1-5m,BUY,duplicate_open_setup,open_count=1 for INTRADAY BUY,{}
