@@ -1,39 +1,55 @@
 {
   "EURUSD": {
     "levels": [
-      1.06744,
-      1.06768,
-      1.0675599999999998,
+      1.0676,
+      1.06777,
+      1.067685,
+      1.06742,
+      1.0676,
+      1.06751,
+      1.06757,
+      1.0676,
+      1.067585,
       1.06741,
       1.06741,
       1.06741,
+      1.06836,
+      1.06836,
+      1.06836,
       1.06716,
       1.06716,
       1.06716,
       1.06707,
       1.06707,
       1.06707,
-      1.06836,
-      1.06836,
-      1.06836,
       1.06636,
       1.06636,
-      1.06636,
-      1.06959,
-      1.06959,
-      1.06959,
-      1.07071,
-      1.07071,
-      1.07071
+      1.06636
     ],
     "zones": [
       {
         "poi_type": "MITIGATION",
         "direction": "BUY",
-        "low": 1.06744,
-        "high": 1.06768,
-        "ce": 1.0675599999999998,
+        "low": 1.0676,
+        "high": 1.06777,
+        "ce": 1.067685,
         "confidence": 0.45
+      },
+      {
+        "poi_type": "BREAKER",
+        "direction": "BUY",
+        "low": 1.06742,
+        "high": 1.0676,
+        "ce": 1.06751,
+        "confidence": 0.58
+      },
+      {
+        "poi_type": "IFVG",
+        "direction": "BUY",
+        "low": 1.06757,
+        "high": 1.0676,
+        "ce": 1.067585,
+        "confidence": 0.53
       },
       {
         "poi_type": "OLD_HIGH_LOW",
@@ -42,6 +58,14 @@
         "high": 1.06741,
         "ce": 1.06741,
         "confidence": 0.5
+      },
+      {
+        "poi_type": "OLD_HIGH_LOW",
+        "direction": "SELL",
+        "low": 1.06836,
+        "high": 1.06836,
+        "ce": 1.06836,
+        "confidence": 0.6
       },
       {
         "poi_type": "OLD_HIGH_LOW",
@@ -61,82 +85,42 @@
       },
       {
         "poi_type": "OLD_HIGH_LOW",
-        "direction": "SELL",
-        "low": 1.06836,
-        "high": 1.06836,
-        "ce": 1.06836,
-        "confidence": 0.6
-      },
-      {
-        "poi_type": "OLD_HIGH_LOW",
         "direction": "BUY",
         "low": 1.06636,
         "high": 1.06636,
         "ce": 1.06636,
         "confidence": 0.5
-      },
-      {
-        "poi_type": "OLD_HIGH_LOW",
-        "direction": "SELL",
-        "low": 1.06959,
-        "high": 1.06959,
-        "ce": 1.06959,
-        "confidence": 0.6
-      },
-      {
-        "poi_type": "OLD_HIGH_LOW",
-        "direction": "SELL",
-        "low": 1.07071,
-        "high": 1.07071,
-        "ce": 1.07071,
-        "confidence": 0.6
       }
     ]
   },
   "USDCAD": {
     "levels": [
-      1.43614,
-      1.43628,
-      1.43621,
-      1.43594,
-      1.43621,
-      1.436075,
       1.43559,
       1.43596,
       1.435775,
+      1.43582,
+      1.43609,
+      1.435955,
+      1.43582,
+      1.43582,
+      1.43582,
       1.43596,
       1.43596,
       1.43596,
-      1.43589,
-      1.43589,
-      1.43589,
       1.435775,
       1.435775,
       1.435775,
+      1.43604,
+      1.43625,
+      1.436145,
+      1.43609,
+      1.4361,
+      1.436095,
       1.43709,
       1.43709,
-      1.43709,
-      1.43727,
-      1.43727,
-      1.43727
+      1.43709
     ],
     "zones": [
-      {
-        "poi_type": "MITIGATION",
-        "direction": "BUY",
-        "low": 1.43614,
-        "high": 1.43628,
-        "ce": 1.43621,
-        "confidence": 0.45
-      },
-      {
-        "poi_type": "BREAKER",
-        "direction": "BUY",
-        "low": 1.43594,
-        "high": 1.43621,
-        "ce": 1.436075,
-        "confidence": 0.58
-      },
       {
         "poi_type": "FVG",
         "direction": "BUY",
@@ -146,19 +130,27 @@
         "confidence": 0.52
       },
       {
+        "poi_type": "MITIGATION",
+        "direction": "SELL",
+        "low": 1.43582,
+        "high": 1.43609,
+        "ce": 1.435955,
+        "confidence": 0.55
+      },
+      {
         "poi_type": "OLD_HIGH_LOW",
         "direction": "BUY",
-        "low": 1.43596,
-        "high": 1.43596,
-        "ce": 1.43596,
+        "low": 1.43582,
+        "high": 1.43582,
+        "ce": 1.43582,
         "confidence": 0.5
       },
       {
         "poi_type": "OLD_HIGH_LOW",
         "direction": "BUY",
-        "low": 1.43589,
-        "high": 1.43589,
-        "ce": 1.43589,
+        "low": 1.43596,
+        "high": 1.43596,
+        "ce": 1.43596,
         "confidence": 0.5
       },
       {
@@ -170,28 +162,39 @@
         "confidence": 0.52
       },
       {
+        "poi_type": "BREAKER",
+        "direction": "SELL",
+        "low": 1.43604,
+        "high": 1.43625,
+        "ce": 1.436145,
+        "confidence": 0.6799999999999999
+      },
+      {
+        "poi_type": "IFVG",
+        "direction": "SELL",
+        "low": 1.43609,
+        "high": 1.4361,
+        "ce": 1.436095,
+        "confidence": 0.63
+      },
+      {
         "poi_type": "OLD_HIGH_LOW",
         "direction": "BUY",
         "low": 1.43709,
         "high": 1.43709,
         "ce": 1.43709,
         "confidence": 0.5
-      },
-      {
-        "poi_type": "OLD_HIGH_LOW",
-        "direction": "SELL",
-        "low": 1.43727,
-        "high": 1.43727,
-        "ce": 1.43727,
-        "confidence": 0.6
       }
     ]
   },
   "USDCHF": {
     "levels": [
-      0.86505,
-      0.86521,
-      0.86513,
+      0.86481,
+      0.86499,
+      0.8649,
+      0.86499,
+      0.86502,
+      0.865005,
       0.86468,
       0.86468,
       0.86468,
@@ -209,19 +212,24 @@
       0.86584,
       0.86585,
       0.86585,
-      0.86585,
-      0.86698,
-      0.86698,
-      0.86698
+      0.86585
     ],
     "zones": [
       {
-        "poi_type": "BREAKER",
+        "poi_type": "MITIGATION",
+        "direction": "BUY",
+        "low": 0.86481,
+        "high": 0.86499,
+        "ce": 0.8649,
+        "confidence": 0.45
+      },
+      {
+        "poi_type": "IFVG",
         "direction": "SELL",
-        "low": 0.86505,
-        "high": 0.86521,
-        "ce": 0.86513,
-        "confidence": 0.6799999999999999
+        "low": 0.86499,
+        "high": 0.86502,
+        "ce": 0.865005,
+        "confidence": 0.63
       },
       {
         "poi_type": "OLD_HIGH_LOW",
@@ -270,34 +278,26 @@
         "high": 0.86585,
         "ce": 0.86585,
         "confidence": 0.6
-      },
-      {
-        "poi_type": "OLD_HIGH_LOW",
-        "direction": "SELL",
-        "low": 0.86698,
-        "high": 0.86698,
-        "ce": 0.86698,
-        "confidence": 0.6
       }
     ]
   },
   "AUDJPY": {
     "levels": [
+      105.29596,
+      105.31216,
+      105.30405999999999,
+      105.321,
+      105.321,
+      105.321,
       105.25173,
       105.25455,
       105.25314,
       105.25314,
       105.25314,
       105.25314,
-      105.2825,
-      105.30388,
-      105.29319000000001,
       105.213,
       105.213,
       105.213,
-      105.321,
-      105.321,
-      105.321,
       105.124,
       105.124,
       105.124,
@@ -309,6 +309,22 @@
       104.995
     ],
     "zones": [
+      {
+        "poi_type": "MITIGATION",
+        "direction": "SELL",
+        "low": 105.29596,
+        "high": 105.31216,
+        "ce": 105.30405999999999,
+        "confidence": 0.45
+      },
+      {
+        "poi_type": "OLD_HIGH_LOW",
+        "direction": "SELL",
+        "low": 105.321,
+        "high": 105.321,
+        "ce": 105.321,
+        "confidence": 0.5
+      },
       {
         "poi_type": "FVG",
         "direction": "SELL",
@@ -326,27 +342,11 @@
         "confidence": 0.52
       },
       {
-        "poi_type": "BREAKER",
-        "direction": "SELL",
-        "low": 105.2825,
-        "high": 105.30388,
-        "ce": 105.29319000000001,
-        "confidence": 0.58
-      },
-      {
         "poi_type": "OLD_HIGH_LOW",
         "direction": "SELL",
         "low": 105.213,
         "high": 105.213,
         "ce": 105.213,
-        "confidence": 0.5
-      },
-      {
-        "poi_type": "OLD_HIGH_LOW",
-        "direction": "SELL",
-        "low": 105.321,
-        "high": 105.321,
-        "ce": 105.321,
         "confidence": 0.5
       },
       {
@@ -377,9 +377,6 @@
   },
   "EURAUD": {
     "levels": [
-      1.64062,
-      1.64109,
-      1.640855,
       1.64042,
       1.64042,
       1.64042,
@@ -400,17 +397,12 @@
       1.64621,
       1.64641,
       1.64641,
-      1.64641
+      1.64641,
+      1.65125,
+      1.65125,
+      1.65125
     ],
     "zones": [
-      {
-        "poi_type": "BREAKER",
-        "direction": "BUY",
-        "low": 1.64062,
-        "high": 1.64109,
-        "ce": 1.640855,
-        "confidence": 0.58
-      },
       {
         "poi_type": "OLD_HIGH_LOW",
         "direction": "BUY",
@@ -466,23 +458,31 @@
         "high": 1.64641,
         "ce": 1.64641,
         "confidence": 0.6
+      },
+      {
+        "poi_type": "OLD_HIGH_LOW",
+        "direction": "SELL",
+        "low": 1.65125,
+        "high": 1.65125,
+        "ce": 1.65125,
+        "confidence": 0.6
       }
     ]
   },
   "EURCAD": {
     "levels": [
-      1.53288,
-      1.53321,
-      1.533045,
+      1.53303,
+      1.53333,
+      1.53318,
       1.5332,
       1.5332,
       1.5332,
-      1.53365,
-      1.53365,
-      1.53365,
       1.53288,
       1.53288,
       1.53288,
+      1.53365,
+      1.53365,
+      1.53365,
       1.53413,
       1.53413,
       1.53413,
@@ -498,12 +498,12 @@
     ],
     "zones": [
       {
-        "poi_type": "BREAKER",
+        "poi_type": "MITIGATION",
         "direction": "BUY",
-        "low": 1.53288,
-        "high": 1.53321,
-        "ce": 1.533045,
-        "confidence": 0.58
+        "low": 1.53303,
+        "high": 1.53333,
+        "ce": 1.53318,
+        "confidence": 0.45
       },
       {
         "poi_type": "OLD_HIGH_LOW",
@@ -516,17 +516,17 @@
       {
         "poi_type": "OLD_HIGH_LOW",
         "direction": "BUY",
-        "low": 1.53365,
-        "high": 1.53365,
-        "ce": 1.53365,
+        "low": 1.53288,
+        "high": 1.53288,
+        "ce": 1.53288,
         "confidence": 0.5
       },
       {
         "poi_type": "OLD_HIGH_LOW",
         "direction": "BUY",
-        "low": 1.53288,
-        "high": 1.53288,
-        "ce": 1.53288,
+        "low": 1.53365,
+        "high": 1.53365,
+        "ce": 1.53365,
         "confidence": 0.5
       },
       {
@@ -565,9 +565,6 @@
   },
   "GBPJPY": {
     "levels": [
-      206.39889,
-      206.44451,
-      206.4217,
       206.43817,
       206.52243,
       206.4803,
@@ -577,28 +574,23 @@
       206.4803,
       206.4803,
       206.4803,
-      206.287,
-      206.287,
-      206.287,
       206.512,
       206.512,
       206.512,
+      206.287,
+      206.287,
+      206.287,
       206.179,
       206.179,
       206.179,
       206.154,
       206.154,
-      206.154
+      206.154,
+      206.825,
+      206.825,
+      206.825
     ],
     "zones": [
-      {
-        "poi_type": "BREAKER",
-        "direction": "SELL",
-        "low": 206.39889,
-        "high": 206.44451,
-        "ce": 206.4217,
-        "confidence": 0.6799999999999999
-      },
       {
         "poi_type": "FVG",
         "direction": "SELL",
@@ -625,19 +617,19 @@
       },
       {
         "poi_type": "OLD_HIGH_LOW",
-        "direction": "BUY",
-        "low": 206.287,
-        "high": 206.287,
-        "ce": 206.287,
-        "confidence": 0.5
-      },
-      {
-        "poi_type": "OLD_HIGH_LOW",
         "direction": "SELL",
         "low": 206.512,
         "high": 206.512,
         "ce": 206.512,
         "confidence": 0.6
+      },
+      {
+        "poi_type": "OLD_HIGH_LOW",
+        "direction": "BUY",
+        "low": 206.287,
+        "high": 206.287,
+        "ce": 206.287,
+        "confidence": 0.5
       },
       {
         "poi_type": "OLD_HIGH_LOW",
@@ -654,6 +646,14 @@
         "high": 206.154,
         "ce": 206.154,
         "confidence": 0.5
+      },
+      {
+        "poi_type": "OLD_HIGH_LOW",
+        "direction": "SELL",
+        "low": 206.825,
+        "high": 206.825,
+        "ce": 206.825,
+        "confidence": 0.6
       }
     ]
   }
