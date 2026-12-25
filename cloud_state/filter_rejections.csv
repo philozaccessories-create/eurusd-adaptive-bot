@@ -2536,3 +2536,9 @@ logged_utc,bar_ts_utc,symbol,cascade,direction,reason_code,detail,meta_json
 2026-12-25T08:31:21.023670+00:00,2026-12-25 03:28:00-05:00,EURCAD,D-H1-5m,SELL,circuit_breaker,Post-SL 45m cooldown active (17m remaining),{}
 2026-12-25T08:31:21.027692+00:00,2026-12-25 03:29:00-05:00,EURCAD,D-H1-5m,SELL,circuit_breaker,Post-SL 45m cooldown active (16m remaining),{}
 2026-12-25T08:31:21.031794+00:00,2026-12-25 03:30:16-05:00,EURCAD,D-H1-5m,SELL,circuit_breaker,Post-SL 45m cooldown active (15m remaining),{}
+2026-12-25T08:41:26.975982+00:00,2026-12-25 03:31:00-05:00,EURCAD,D-H1-5m,SELL,circuit_breaker,Post-SL 45m cooldown active (14m remaining),{}
+2026-12-25T08:41:26.979553+00:00,2026-12-25 03:33:00-05:00,EURCAD,D-H1-5m,SELL,circuit_breaker,Post-SL 45m cooldown active (12m remaining),{}
+2026-12-25T08:41:26.982957+00:00,2026-12-25 03:35:00-05:00,EURCAD,D-H1-5m,SELL,circuit_breaker,Post-SL 45m cooldown active (10m remaining),{}
+2026-12-25T08:41:26.986028+00:00,2026-12-25 03:36:00-05:00,EURCAD,D-H1-5m,SELL,circuit_breaker,Post-SL 45m cooldown active (9m remaining),{}
+2026-12-25T08:41:26.988998+00:00,2026-12-25 03:38:00-05:00,EURCAD,D-H1-5m,SELL,circuit_breaker,Post-SL 45m cooldown active (7m remaining),{}
+2026-12-25T08:41:26.992074+00:00,2026-12-25 03:40:11-05:00,EURCAD,D-H1-5m,SELL,circuit_breaker,Post-SL 45m cooldown active (5m remaining),{}
