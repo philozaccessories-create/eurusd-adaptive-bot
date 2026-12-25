@@ -2542,3 +2542,9 @@ logged_utc,bar_ts_utc,symbol,cascade,direction,reason_code,detail,meta_json
 2026-12-25T08:41:26.986028+00:00,2026-12-25 03:36:00-05:00,EURCAD,D-H1-5m,SELL,circuit_breaker,Post-SL 45m cooldown active (9m remaining),{}
 2026-12-25T08:41:26.988998+00:00,2026-12-25 03:38:00-05:00,EURCAD,D-H1-5m,SELL,circuit_breaker,Post-SL 45m cooldown active (7m remaining),{}
 2026-12-25T08:41:26.992074+00:00,2026-12-25 03:40:11-05:00,EURCAD,D-H1-5m,SELL,circuit_breaker,Post-SL 45m cooldown active (5m remaining),{}
+2026-12-25T09:11:14.684026+00:00,2026-12-25 04:02:00-05:00,EURCAD,D-H1-5m,SELL,duplicate_open_setup,open_count=1 for INTRADAY SELL,{}
+2026-12-25T09:11:14.685910+00:00,2026-12-25 04:04:00-05:00,EURCAD,D-H1-5m,SELL,duplicate_open_setup,open_count=1 for INTRADAY SELL,{}
+2026-12-25T09:11:14.687750+00:00,2026-12-25 04:05:00-05:00,EURCAD,D-H1-5m,SELL,duplicate_open_setup,open_count=1 for INTRADAY SELL,{}
+2026-12-25T09:11:14.689633+00:00,2026-12-25 04:06:00-05:00,EURCAD,D-H1-5m,SELL,duplicate_open_setup,open_count=1 for INTRADAY SELL,{}
+2026-12-25T09:11:14.691463+00:00,2026-12-25 04:08:00-05:00,EURCAD,D-H1-5m,SELL,duplicate_open_setup,open_count=1 for INTRADAY SELL,{}
+2026-12-25T09:11:14.693258+00:00,2026-12-25 04:10:12-05:00,EURCAD,D-H1-5m,SELL,duplicate_open_setup,open_count=1 for INTRADAY SELL,{}
