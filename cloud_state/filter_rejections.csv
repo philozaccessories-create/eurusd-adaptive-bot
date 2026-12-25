@@ -2548,3 +2548,4 @@ logged_utc,bar_ts_utc,symbol,cascade,direction,reason_code,detail,meta_json
 2026-12-25T09:11:14.689633+00:00,2026-12-25 04:06:00-05:00,EURCAD,D-H1-5m,SELL,duplicate_open_setup,open_count=1 for INTRADAY SELL,{}
 2026-12-25T09:11:14.691463+00:00,2026-12-25 04:08:00-05:00,EURCAD,D-H1-5m,SELL,duplicate_open_setup,open_count=1 for INTRADAY SELL,{}
 2026-12-25T09:11:14.693258+00:00,2026-12-25 04:10:12-05:00,EURCAD,D-H1-5m,SELL,duplicate_open_setup,open_count=1 for INTRADAY SELL,{}
+2026-12-25T09:21:15.523375+00:00,2026-12-25 04:18:00-05:00,EURCAD,D-H1-5m,SELL,duplicate_open_setup,open_count=1 for INTRADAY SELL,{}
