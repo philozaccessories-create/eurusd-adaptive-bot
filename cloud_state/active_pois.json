@@ -405,11 +405,11 @@
     "zones": [
       {
         "poi_type": "MITIGATION",
-        "direction": "BUY",
+        "direction": "SELL",
         "low": 1.6399500370025635,
         "high": 1.6399500370025635,
         "ce": 1.6399500370025635,
-        "confidence": 0.45
+        "confidence": 0.55
       },
       {
         "poi_type": "OLD_HIGH_LOW",
@@ -499,11 +499,11 @@
     "zones": [
       {
         "poi_type": "MITIGATION",
-        "direction": "BUY",
+        "direction": "SELL",
         "low": 1.534309983253479,
         "high": 1.534309983253479,
         "ce": 1.534309983253479,
-        "confidence": 0.45
+        "confidence": 0.55
       },
       {
         "poi_type": "OLD_HIGH_LOW",
