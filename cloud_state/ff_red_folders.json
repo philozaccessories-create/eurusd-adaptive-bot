@@ -1,20 +1,10 @@
 {
-  "fetched_at": 1798336827.614817,
+  "fetched_at": 1798358440.295707,
   "events": [
     {
-      "title": "GDP m/m",
-      "country": "CAD",
-      "date": "2026-12-23T08:30:00-05:00"
-    },
-    {
-      "title": "Core PCE Price Index m/m",
+      "title": "FOMC Meeting Minutes",
       "country": "USD",
-      "date": "2026-12-23T08:30:00-05:00"
-    },
-    {
-      "title": "Final GDP q/q",
-      "country": "USD",
-      "date": "2026-12-23T08:30:00-05:00"
+      "date": "2026-12-30T14:00:00-05:00"
     }
   ]
 }
