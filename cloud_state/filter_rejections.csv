@@ -2556,3 +2556,4 @@ logged_utc,bar_ts_utc,symbol,cascade,direction,reason_code,detail,meta_json
 2026-12-28T09:20:59.331332+00:00,2026-12-28 04:16:00-05:00,USDCHF,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
 2026-12-28T09:20:59.333248+00:00,2026-12-28 04:18:00-05:00,USDCHF,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
 2026-12-28T09:20:59.334822+00:00,2026-12-28 04:19:00-05:00,USDCHF,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-28T09:30:51.036434+00:00,2026-12-28 04:21:00-05:00,USDCHF,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
