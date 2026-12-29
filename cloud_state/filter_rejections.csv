@@ -2617,3 +2617,5 @@ logged_utc,bar_ts_utc,symbol,cascade,direction,reason_code,detail,meta_json
 2026-12-29T07:40:47.920306+00:00,2026-12-29 02:38:00-05:00,USDCHF,W-H4-15m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
 2026-12-29T07:41:13.937156+00:00,2026-12-29 02:39:00-05:00,EURCAD,W-H4-15m,SELL,circuit_breaker,Post-SL 45m cooldown active (44m remaining),{}
 2026-12-29T07:51:09.573435+00:00,2026-12-29 02:44:00-05:00,EURCAD,W-H4-15m,SELL,circuit_breaker,Post-SL 45m cooldown active (39m remaining),{}
+2026-12-29T10:30:56.355589+00:00,2026-12-29 05:25:00-05:00,USDCHF,W-H4-15m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-29T10:30:56.357993+00:00,2026-12-29 05:26:00-05:00,USDCHF,W-H4-15m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
