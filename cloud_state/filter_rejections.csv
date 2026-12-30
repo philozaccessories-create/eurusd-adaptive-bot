@@ -2823,3 +2823,21 @@ logged_utc,bar_ts_utc,symbol,cascade,direction,reason_code,detail,meta_json
 2026-12-30T15:10:52.603607+00:00,2026-12-30 10:08:00-05:00,USDCHF,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
 2026-12-30T15:10:52.606248+00:00,2026-12-30 10:09:00-05:00,USDCHF,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
 2026-12-30T16:20:48.522249+00:00,2026-12-30 11:16:00-05:00,USDCHF,W-H4-15m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-30T18:20:48.889800+00:00,2026-12-30 13:15:00-05:00,EURUSD,,,news_filter,Tier-1 Red-Folder Pause: FOMC Meeting Minutes (-45m),"{""news_mode"": ""HARD_SKIP"", ""min_pcal_req"": 1.0}"
+2026-12-30T18:20:48.890316+00:00,2026-12-30 13:16:00-05:00,EURUSD,,,news_filter,Tier-1 Red-Folder Pause: FOMC Meeting Minutes (-44m),"{""news_mode"": ""HARD_SKIP"", ""min_pcal_req"": 1.0}"
+2026-12-30T18:20:48.890818+00:00,2026-12-30 13:17:00-05:00,EURUSD,,,news_filter,Tier-1 Red-Folder Pause: FOMC Meeting Minutes (-43m),"{""news_mode"": ""HARD_SKIP"", ""min_pcal_req"": 1.0}"
+2026-12-30T18:20:48.891278+00:00,2026-12-30 13:18:00-05:00,EURUSD,,,news_filter,Tier-1 Red-Folder Pause: FOMC Meeting Minutes (-42m),"{""news_mode"": ""HARD_SKIP"", ""min_pcal_req"": 1.0}"
+2026-12-30T18:20:48.891755+00:00,2026-12-30 13:19:45-05:00,EURUSD,,,news_filter,Tier-1 Red-Folder Pause: FOMC Meeting Minutes (-40m),"{""news_mode"": ""HARD_SKIP"", ""min_pcal_req"": 1.0}"
+2026-12-30T18:20:57.303541+00:00,2026-12-30 13:15:00-05:00,USDCAD,,,news_filter,Tier-1 Red-Folder Pause: FOMC Meeting Minutes (-45m),"{""news_mode"": ""HARD_SKIP"", ""min_pcal_req"": 1.0}"
+2026-12-30T18:20:57.304076+00:00,2026-12-30 13:16:00-05:00,USDCAD,,,news_filter,Tier-1 Red-Folder Pause: FOMC Meeting Minutes (-44m),"{""news_mode"": ""HARD_SKIP"", ""min_pcal_req"": 1.0}"
+2026-12-30T18:20:57.304514+00:00,2026-12-30 13:17:00-05:00,USDCAD,,,news_filter,Tier-1 Red-Folder Pause: FOMC Meeting Minutes (-43m),"{""news_mode"": ""HARD_SKIP"", ""min_pcal_req"": 1.0}"
+2026-12-30T18:20:57.304983+00:00,2026-12-30 13:18:00-05:00,USDCAD,,,news_filter,Tier-1 Red-Folder Pause: FOMC Meeting Minutes (-42m),"{""news_mode"": ""HARD_SKIP"", ""min_pcal_req"": 1.0}"
+2026-12-30T18:20:57.305411+00:00,2026-12-30 13:19:00-05:00,USDCAD,,,news_filter,Tier-1 Red-Folder Pause: FOMC Meeting Minutes (-41m),"{""news_mode"": ""HARD_SKIP"", ""min_pcal_req"": 1.0}"
+2026-12-30T18:20:57.305862+00:00,2026-12-30 13:20:55-05:00,USDCAD,,,news_filter,Tier-1 Red-Folder Pause: FOMC Meeting Minutes (-39m),"{""news_mode"": ""HARD_SKIP"", ""min_pcal_req"": 1.0}"
+2026-12-30T18:21:06.077615+00:00,2026-12-30 13:15:00-05:00,USDCHF,,,news_filter,Tier-1 Red-Folder Pause: FOMC Meeting Minutes (-45m),"{""news_mode"": ""HARD_SKIP"", ""min_pcal_req"": 1.0}"
+2026-12-30T18:21:06.078125+00:00,2026-12-30 13:16:00-05:00,USDCHF,,,news_filter,Tier-1 Red-Folder Pause: FOMC Meeting Minutes (-44m),"{""news_mode"": ""HARD_SKIP"", ""min_pcal_req"": 1.0}"
+2026-12-30T18:21:06.078556+00:00,2026-12-30 13:17:00-05:00,USDCHF,,,news_filter,Tier-1 Red-Folder Pause: FOMC Meeting Minutes (-43m),"{""news_mode"": ""HARD_SKIP"", ""min_pcal_req"": 1.0}"
+2026-12-30T18:21:06.079071+00:00,2026-12-30 13:18:00-05:00,USDCHF,,,news_filter,Tier-1 Red-Folder Pause: FOMC Meeting Minutes (-42m),"{""news_mode"": ""HARD_SKIP"", ""min_pcal_req"": 1.0}"
+2026-12-30T18:21:06.079515+00:00,2026-12-30 13:19:00-05:00,USDCHF,,,news_filter,Tier-1 Red-Folder Pause: FOMC Meeting Minutes (-41m),"{""news_mode"": ""HARD_SKIP"", ""min_pcal_req"": 1.0}"
+2026-12-30T18:21:06.079996+00:00,2026-12-30 13:20:00-05:00,USDCHF,,,news_filter,Tier-1 Red-Folder Pause: FOMC Meeting Minutes (-40m),"{""news_mode"": ""HARD_SKIP"", ""min_pcal_req"": 1.0}"
+2026-12-30T18:21:06.080427+00:00,2026-12-30 13:21:04-05:00,USDCHF,,,news_filter,Tier-1 Red-Folder Pause: FOMC Meeting Minutes (-38m),"{""news_mode"": ""HARD_SKIP"", ""min_pcal_req"": 1.0}"
