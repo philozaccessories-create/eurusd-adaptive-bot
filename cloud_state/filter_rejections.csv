@@ -2761,3 +2761,16 @@ logged_utc,bar_ts_utc,symbol,cascade,direction,reason_code,detail,meta_json
 2026-12-30T12:41:11.986139+00:00,2026-12-30 07:33:00-05:00,EURCAD,D-H1-5m,SELL,duplicate_open_setup,open_count=1 for INTRADAY SELL,{}
 2026-12-30T12:41:11.988608+00:00,2026-12-30 07:36:00-05:00,EURCAD,D-H1-5m,SELL,duplicate_open_setup,open_count=1 for INTRADAY SELL,{}
 2026-12-30T12:41:11.991758+00:00,2026-12-30 07:40:00-05:00,EURCAD,D-H1-5m,SELL,duplicate_open_setup,open_count=1 for INTRADAY SELL,{}
+2026-12-30T12:50:43.115484+00:00,2026-12-30 07:41:00-05:00,USDCAD,W-H4-15m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-30T12:50:43.117378+00:00,2026-12-30 07:41:00-05:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-30T12:50:43.121471+00:00,2026-12-30 07:44:00-05:00,USDCAD,W-H4-15m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-30T12:50:43.123224+00:00,2026-12-30 07:44:00-05:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-30T12:50:43.125940+00:00,2026-12-30 07:45:00-05:00,USDCAD,W-H4-15m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-30T12:50:43.127782+00:00,2026-12-30 07:45:00-05:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-30T12:50:43.130505+00:00,2026-12-30 07:46:00-05:00,USDCAD,W-H4-15m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-30T12:50:43.132519+00:00,2026-12-30 07:46:00-05:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-30T12:50:51.711981+00:00,2026-12-30 07:45:00-05:00,USDCHF,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-30T12:50:51.715276+00:00,2026-12-30 07:47:00-05:00,USDCHF,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-30T12:51:17.113190+00:00,2026-12-30 07:46:00-05:00,EURCAD,D-H1-5m,SELL,duplicate_open_setup,open_count=1 for INTRADAY SELL,{}
+2026-12-30T12:51:17.115040+00:00,2026-12-30 07:47:00-05:00,EURCAD,D-H1-5m,SELL,duplicate_open_setup,open_count=1 for INTRADAY SELL,{}
+2026-12-30T12:51:17.116841+00:00,2026-12-30 07:48:00-05:00,EURCAD,D-H1-5m,SELL,duplicate_open_setup,open_count=1 for INTRADAY SELL,{}
