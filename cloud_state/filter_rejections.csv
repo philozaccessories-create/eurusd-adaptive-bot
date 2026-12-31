@@ -3066,3 +3066,6 @@ logged_utc,bar_ts_utc,symbol,cascade,direction,reason_code,detail,meta_json
 2026-12-31T07:20:50.407996+00:00,2026-12-31 02:16:00-05:00,USDCHF,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
 2026-12-31T07:20:50.410566+00:00,2026-12-31 02:18:00-05:00,USDCHF,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
 2026-12-31T07:20:50.412640+00:00,2026-12-31 02:19:00-05:00,USDCHF,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-31T07:31:23.545176+00:00,2026-12-31 02:24:00-05:00,GBPJPY,D-H1-5m,SELL,duplicate_open_setup,open_count=1 for INTRADAY SELL,{}
+2026-12-31T07:31:23.546105+00:00,2026-12-31 02:25:00-05:00,GBPJPY,D-H1-5m,SELL,duplicate_open_setup,open_count=1 for INTRADAY SELL,{}
+2026-12-31T07:31:23.547366+00:00,2026-12-31 02:27:00-05:00,GBPJPY,D-H1-5m,SELL,duplicate_open_setup,open_count=1 for INTRADAY SELL,{}
