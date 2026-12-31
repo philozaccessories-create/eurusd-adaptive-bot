@@ -3089,3 +3089,11 @@ logged_utc,bar_ts_utc,symbol,cascade,direction,reason_code,detail,meta_json
 2026-12-31T12:40:37.288168+00:00,2026-12-31 07:40:35-05:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
 2026-12-31T12:50:40.009999+00:00,2026-12-31 07:46:00-05:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
 2026-12-31T12:50:40.012172+00:00,2026-12-31 07:50:38-05:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-31T13:00:43.578256+00:00,2026-12-31 07:51:00-05:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-31T13:00:43.580202+00:00,2026-12-31 07:52:00-05:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-31T13:00:43.582082+00:00,2026-12-31 07:53:00-05:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-31T13:00:43.584404+00:00,2026-12-31 07:55:00-05:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-31T13:00:43.586696+00:00,2026-12-31 07:57:00-05:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-31T13:00:43.588536+00:00,2026-12-31 07:58:00-05:00,USDCAD,D-H1-5m,BUY,usd_exposure_guard,conflicting_side=LONG_USD (1 open),{}
+2026-12-31T13:01:26.817571+00:00,2026-12-31 07:58:00-05:00,GBPJPY,W-H4-15m,SELL,duplicate_open_setup,open_count=1 for SWING SELL,{}
+2026-12-31T13:01:26.818878+00:00,2026-12-31 07:59:00-05:00,GBPJPY,W-H4-15m,SELL,duplicate_open_setup,open_count=1 for SWING SELL,{}
